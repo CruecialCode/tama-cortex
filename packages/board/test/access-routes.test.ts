@@ -237,6 +237,42 @@ const WALK: Record<RouteName, Walk> = {
     { method: 'POST', path: `/tasks/${secret.task}/cancel`, body: { reason: 'mine now' }, status: 404 },
     { method: 'POST', path: `/tasks/${open.task}/cancel`, body: { reason: 'mine now' }, status: 403 },
   ],
+  taskArcs: ({ secret, open }) => [
+    { method: 'GET', path: `/tasks/${secret.task}/arcs`, status: 404 },
+    { method: 'GET', path: `/tasks/${open.task}/arcs`, status: 200 },
+  ],
+  attachTaskArcs: ({ secret, open }) => [
+    { method: 'POST', path: `/tasks/${secret.task}/arcs`, body: { epoch: 1, token: 'guess', arcs: [{ placeKey: 'file:a.ts', arcKind: 'read' }] }, status: 404 },
+    { method: 'POST', path: `/tasks/${open.task}/arcs`, body: { epoch: 1, token: 'guess', arcs: [{ placeKey: 'file:a.ts', arcKind: 'read' }] }, status: 409 },
+  ],
+  repinTaskArcs: ({ secret, open }) => [
+    { method: 'POST', path: `/tasks/${secret.task}/repin`, body: { epoch: 1, token: 'guess', updates: [{ placeKey: 'file:a.ts', toRev: 1 }] }, status: 404 },
+    { method: 'POST', path: `/tasks/${open.task}/repin`, body: { epoch: 1, token: 'guess', updates: [{ placeKey: 'file:a.ts', toRev: 1 }] }, status: 409 },
+  ],
+  flushTaskSignals: ({ secret, open }) => [
+    { method: 'POST', path: '/tasks/signals/flush', body: {}, status: 403 },
+    { method: 'POST', path: '/tasks/signals/flush', body: { id: String(secret.task) }, status: 404 },
+    { method: 'POST', path: '/tasks/signals/flush', body: { id: String(open.task) }, status: 403 },
+  ],
+  places: () => [{ method: 'GET', path: '/places', status: 403 }],
+  updatePlace: ({ secret, open }) => [
+    { method: 'POST', path: '/places/update', body: { placeKey: 'decision:sec', kind: 'decision', channel: 'secret' }, status: 403 },
+    { method: 'POST', path: '/places/update', body: { placeKey: 'decision:open', kind: 'decision', channel: 'open' }, status: 403 },
+    { method: 'POST', path: '/places/update', body: { placeKey: 'decision:any', kind: 'decision' }, status: 403 },
+    { method: 'POST', path: '/places/update', body: { placeKey: 'decision:msg', kind: 'decision', messageId: String(secret.root) }, status: 404 },
+    { method: 'POST', path: '/places/update', body: { placeKey: 'decision:msg', kind: 'decision', messageId: String(open.root) }, status: 403 },
+  ],
+  inhibitPlace: ({ secret, open }) => [
+    { method: 'POST', path: '/places/inhibit', body: { placeKey: 'gate:sec', reason: 'stop', channel: 'secret' }, status: 403 },
+    { method: 'POST', path: '/places/inhibit', body: { placeKey: 'gate:open', reason: 'stop', channel: 'open' }, status: 403 },
+    { method: 'POST', path: '/places/inhibit', body: { placeKey: 'gate:any', reason: 'stop' }, status: 403 },
+    { method: 'POST', path: '/places/inhibit', body: { placeKey: 'gate:msg', reason: 'stop', messageId: String(secret.root) }, status: 404 },
+  ],
+  clearPlace: ({ secret, open }) => [
+    { method: 'POST', path: '/places/clear', body: { placeKey: 'gate:sec', channel: 'secret' }, status: 403 },
+    { method: 'POST', path: '/places/clear', body: { placeKey: 'gate:open', channel: 'open' }, status: 403 },
+    { method: 'POST', path: '/places/clear', body: { placeKey: 'gate:any' }, status: 403 },
+  ],
   // Listing grants takes manage at *, and changing one manage at each pattern it names: g1 names *.
   grants: () => [{ method: 'GET', path: '/grants', status: 403 }],
   createGrant: () => [

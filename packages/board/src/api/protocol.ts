@@ -8,6 +8,7 @@ import type {
   AddInboxItemBody,
   ActorView,
   AssignTaskBody,
+  AttachTaskArcsBody,
   TaskNeedsBody,
   BlockTaskBody,
   CancelTaskBody,
@@ -15,18 +16,28 @@ import type {
   ChannelsPage,
   ChannelsQuery,
   ChannelView,
+  ClaimArcView,
   ClaimReadyTaskBody,
+  ClaimSignalView,
   ClaimTaskBody,
+  ClearPlaceBody,
   CompleteTaskBody,
   CreateTaskBody,
   CreateTasksBody,
   CreatedTasksQuery,
   FailTaskBody,
+  FlushTaskSignalsBody,
+  InhibitPlaceBody,
+  PlaceUpdateResult,
+  PlaceView,
+  PlacesQuery,
   ReleaseTaskBody,
   RenewTaskBody,
+  RepinTaskArcsBody,
   TaskClaim,
   TasksPage,
   TasksQuery,
+  UpdatePlaceBody,
   CreateChannelBody,
   Discovery,
   DeleteBody,
@@ -175,8 +186,8 @@ export type Protocol = {
   claimReadyTask: { input: Input<typeof ClaimReadyTaskBody>; output: { task: MessageView; claim: TaskClaim } | { task: null } }
   /** 409 `task_claimed` while someone holds it, and of claims that race, for all but one. */
   claimTask: { input: Id & Input<typeof ClaimTaskBody>; output: { task: MessageView; claim: TaskClaim } }
-  /** `until` is the lease's new end. */
-  renewTask: { input: Id & Input<typeof RenewTaskBody>; output: { task: MessageView; until: string } }
+  /** `until` is the lease's new end. When P1 steer batches flush or arcs are dirty, `signals` / `dirtyCount` ride along. */
+  renewTask: { input: Id & Input<typeof RenewTaskBody>; output: { task: MessageView; until: string; signals?: ClaimSignalView[]; dirtyCount?: number } }
   releaseTask: { input: Id & Input<typeof ReleaseTaskBody>; output: { task: MessageView } }
   completeTask: { input: Id & Input<typeof CompleteTaskBody>; output: { task: MessageView } }
   failTask: { input: Id & Input<typeof FailTaskBody>; output: { task: MessageView } }
@@ -189,6 +200,14 @@ export type Protocol = {
   /** 400 `invalid_needs` for a prerequisite that isn't one, or that would make the task wait for itself. The same set is left as it is. */
   setTaskNeeds: { input: Id & Input<typeof TaskNeedsBody>; output: { task: MessageView } }
   cancelTask: { input: Id & Input<typeof CancelTaskBody>; output: { task: MessageView } }
+  taskArcs: { input: Id; output: { arcs: ClaimArcView[]; dirtyCount: number } }
+  attachTaskArcs: { input: Id & Input<typeof AttachTaskArcsBody>; output: { task: MessageView; arcs: ClaimArcView[] } }
+  repinTaskArcs: { input: Id & Input<typeof RepinTaskArcsBody>; output: { task: MessageView; arcs: ClaimArcView[] } }
+  flushTaskSignals: { input: Input<typeof FlushTaskSignalsBody>; output: { delivered: number; parked: number; fenced: number } }
+  places: { input: Input<typeof PlacesQuery>; output: { places: PlaceView[]; cursor: string } }
+  updatePlace: { input: Input<typeof UpdatePlaceBody>; output: PlaceUpdateResult }
+  inhibitPlace: { input: Input<typeof InhibitPlaceBody>; output: { place: PlaceView; canceled: number } }
+  clearPlace: { input: Input<typeof ClearPlaceBody>; output: { place: PlaceView } }
   /** The board's grants: needs `manage` at `*`, or a team owner. 501 `no_grants` where the board keeps none. */
   grants: { input: Nothing; output: { grants: GrantView[] } }
   /**

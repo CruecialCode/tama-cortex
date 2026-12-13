@@ -127,7 +127,16 @@ export function taskView(task: Task, version: number | undefined): TaskView {
     assignedBy: assigned && { ...assigned },
     needs: needs.map(ref),
     needsBy: set && { ...set },
-    claim: claim && { actor: claim.actor, until: claim.until },
+    claim: claim && {
+      actor: claim.actor,
+      until: claim.until,
+      ...(claim.onBudgetExhausted !== undefined ? { onBudgetExhausted: claim.onBudgetExhausted } : {}),
+      ...(claim.dirtyArcs !== undefined ? { dirtyArcs: claim.dirtyArcs.map((d) => ({ ...d })) } : {}),
+      ...(claim.steersDelivered !== undefined ? { steersDelivered: claim.steersDelivered } : {}),
+      ...(claim.lastSteerAt !== undefined ? { lastSteerAt: claim.lastSteerAt } : {}),
+      ...(claim.absorbedWaves !== undefined ? { absorbedWaves: claim.absorbedWaves.map((w) => ({ ...w, lineage: [...w.lineage] })) } : {}),
+      ...(claim.invalidated !== undefined ? { invalidated: claim.invalidated ? { ...claim.invalidated } : null } : {}),
+    },
     blocked: task.blocked && { ...task.blocked },
   }
 }

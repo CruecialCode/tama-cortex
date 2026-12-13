@@ -1,6 +1,7 @@
 import type { A2Store } from 'experimental-a2/server'
 import type { BoardEvent } from '../contract/events.ts'
 import type { ExternalCopy, Message, SyncedThread } from '../contract/folds.ts'
+import type { ArcKind, DeliveryTier, OnDrift, PlaceKind, SymbolDigests } from '../contract/petri.ts'
 
 /**
  * What a query matches, resolved by the board: handles are already actor and
@@ -42,6 +43,73 @@ export type ThreadsPage = { before?: ThreadPosition; after?: number; limit: numb
 
 /** A thread as `/threads` lists it: its root, how many replies aren't deleted, and the latest. */
 export type ThreadSummary = { root: Message; replies: number; last: Message | null }
+
+/** One projected row in `board_places`: a versioned Petri net place token. */
+export type PlaceRow = {
+  placeKey: string
+  kind: PlaceKind
+  rev: number
+  digest: string | null
+  symbolDigests: SymbolDigests | null
+  messageId: number | null
+  inhibited: boolean
+  inhibitReason: string | null
+  holderTaskId: number | null
+  holderEpoch: number | null
+  lastWaveId: string | null
+  updatedAt: number
+}
+
+/** Structured drift state tracked on a dirty `read` arc in `board_claim_arcs`. */
+export type DirtyArcMeta = {
+  fromRev: number
+  toRev: number
+  changedSymbols?: string[]
+  reason: string
+  messageId?: number | null
+  waveId: string
+  hopDepth: number
+  lineage?: string[]
+  tier: DeliveryTier
+  firstAt: string
+  latestAt: string
+  pending: boolean
+}
+
+/** One projected row in `board_claim_arcs`: an active `write`, `read`, or `inhibit` arc. */
+export type ClaimArcRow = {
+  taskId: number
+  epoch: number
+  placeKey: string
+  arcKind: ArcKind
+  pinnedRev: number | null
+  selectors: string[] | null
+  pinnedDigests: SymbolDigests | null
+  onDrift: OnDrift
+  strictWildcard: boolean
+  dirty: boolean
+  signaledRev: number | null
+  dirtyMeta: DirtyArcMeta | null
+}
+
+/** Query filter for `MessageTables.places`. */
+export type PlaceFilter = {
+  kind?: PlaceKind
+  prefix?: string
+  inhibited?: boolean
+  heldOnly?: boolean
+  limit?: number
+}
+
+/** Query filter for `MessageTables.claimArcs`. */
+export type ClaimArcFilter = {
+  taskId?: number
+  epoch?: number
+  placeKey?: string
+  placeKeys?: readonly string[]
+  arcKind?: ArcKind
+  dirtyOnly?: boolean
+}
 
 /**
  * The board's messages, kept from its log. Each read says which log index it
@@ -87,6 +155,12 @@ export interface MessageTables {
   externalThreads(): Promise<string[]>
   /** The messages that carry an attachment, by ID. A deleted message carries none. */
   withAttachment(attachment: string): Promise<Message[]>
+  /** One Petri net place by key, or null when never written/held. */
+  place(placeKey: string): Promise<PlaceRow | null>
+  /** Petri net places matching `filter`, ordered by `place_key`, with the snapshot log `position`. */
+  places(filter?: PlaceFilter): Promise<{ places: PlaceRow[]; position: number }>
+  /** Active Petri net claim arcs matching `filter`, ordered by `(task_id, epoch, place_key, arc_kind)`. */
+  claimArcs(filter?: ClaimArcFilter): Promise<ClaimArcRow[]>
   close(): Promise<void>
 }
 

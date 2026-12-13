@@ -3,8 +3,9 @@ import { setOwn } from '../contract/own.ts'
 import type { ExternalCopy, Message, SyncedThread } from '../contract/folds.ts'
 import { externalMessageKey } from '../contract/external.ts'
 import { mentionTerms } from '../contract/mentions.ts'
+import { isTier1Semantic, matchReadDrift, placeKindOf, type ArcKind, type OnDrift, type PlaceKind, type SymbolDigests } from '../contract/petri.ts'
 import { carriedFiles, concernedMessageId, project, projectSync, syncReads, type Before, type Change, type SyncChange } from './project.ts'
-import type { MessageFilter, MessageTables, Page, ThreadsPage, ThreadSummary } from './types.ts'
+import type { ClaimArcFilter, ClaimArcRow, DirtyArcMeta, MessageFilter, MessageTables, Page, PlaceFilter, PlaceRow, ThreadsPage, ThreadSummary } from './types.ts'
 
 /** The SQL a database speaks. */
 export type Dialect = 'sqlite' | 'postgres'
@@ -32,6 +33,8 @@ export const TABLES_CONSUMER = 'board-tables'
 export function ddl(dialect: Dialect): string[] {
   const big = dialect === 'postgres' ? 'bigint' : 'integer'
   const bool = dialect === 'postgres' ? 'boolean' : 'integer'
+  const falseLit = dialect === 'postgres' ? 'false' : '0'
+  const trueLit = dialect === 'postgres' ? 'true' : '1'
   return [
     `create table if not exists board_positions (
   consumer text primary key,
@@ -90,6 +93,43 @@ export function ddl(dialect: Dialect): string[] {
     'drop index if exists board_messages_recent',
     // What's been done to the tables once, for all: `mention_terms`, the mentions reindexed from text.
     'create table if not exists board_meta (\n  key text primary key,\n  value text not null\n)',
+    // Contextual Petri net places: O(files/contracts) rows, with per-export symbol_digests JSON.
+    `create table if not exists board_places (
+  place_key text primary key,
+  kind text not null,
+  rev ${big} not null default 0,
+  digest text,
+  symbol_digests text,
+  message_id ${big},
+  inhibited ${bool} not null default ${falseLit},
+  inhibit_reason text,
+  holder_task_id ${big},
+  holder_epoch integer,
+  last_wave_id text,
+  updated_at ${big} not null
+)`,
+    'create index if not exists board_places_kind on board_places (kind, place_key)',
+    'create index if not exists board_places_holder on board_places (holder_task_id, holder_epoch) where holder_task_id is not null',
+    `create index if not exists board_places_inhibited on board_places (place_key) where inhibited = ${trueLit}`,
+    // Active Petri net claim arcs: write (exclusive), read (symbol-filtered), and inhibit.
+    `create table if not exists board_claim_arcs (
+  task_id ${big} not null,
+  epoch integer not null,
+  place_key text not null,
+  arc_kind text not null,
+  pinned_rev ${big},
+  selectors text,
+  pinned_digests text,
+  on_drift text not null default 'steer',
+  strict_wildcard ${bool} not null default ${falseLit},
+  dirty ${bool} not null default ${falseLit},
+  signaled_rev ${big},
+  dirty_meta text,
+  primary key (task_id, epoch, place_key, arc_kind)
+)`,
+    'create index if not exists board_claim_arcs_place on board_claim_arcs (place_key, arc_kind, task_id, epoch)',
+    `create index if not exists board_claim_arcs_dirty on board_claim_arcs (task_id, epoch) where dirty = ${trueLit}`,
+    "create index if not exists board_claim_arcs_write on board_claim_arcs (arc_kind, place_key) where arc_kind = 'write'",
   ]
 }
 
@@ -193,6 +233,43 @@ function clauses(filter: MessageFilter, p: Params): string[] {
 
 const parse = (row: Record<string, unknown> | undefined): Message | null =>
   row === undefined || row.data === null || row.data === undefined ? null : (JSON.parse(String(row.data)) as Message)
+
+const numOrNull = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
+
+const parsePlace = (row: Record<string, unknown>): PlaceRow => ({
+  placeKey: String(row.place_key),
+  kind: String(row.kind) as PlaceKind,
+  rev: Number(row.rev),
+  digest: row.digest === null || row.digest === undefined ? null : String(row.digest),
+  symbolDigests: row.symbol_digests === null || row.symbol_digests === undefined ? null : (JSON.parse(String(row.symbol_digests)) as SymbolDigests),
+  messageId: numOrNull(row.message_id),
+  inhibited: Boolean(row.inhibited),
+  inhibitReason: row.inhibit_reason === null || row.inhibit_reason === undefined ? null : String(row.inhibit_reason),
+  holderTaskId: numOrNull(row.holder_task_id),
+  holderEpoch: numOrNull(row.holder_epoch),
+  lastWaveId: row.last_wave_id === null || row.last_wave_id === undefined ? null : String(row.last_wave_id),
+  updatedAt: Number(row.updated_at),
+})
+
+const parseArc = (row: Record<string, unknown>): ClaimArcRow => ({
+  taskId: Number(row.task_id),
+  epoch: Number(row.epoch),
+  placeKey: String(row.place_key),
+  arcKind: String(row.arc_kind) as ArcKind,
+  pinnedRev: numOrNull(row.pinned_rev),
+  selectors: row.selectors === null || row.selectors === undefined ? null : (JSON.parse(String(row.selectors)) as string[]),
+  pinnedDigests: row.pinned_digests === null || row.pinned_digests === undefined ? null : (JSON.parse(String(row.pinned_digests)) as SymbolDigests),
+  onDrift: String(row.on_drift) as OnDrift,
+  strictWildcard: Boolean(row.strict_wildcard),
+  dirty: Boolean(row.dirty),
+  signaledRev: numOrNull(row.signaled_rev),
+  dirtyMeta: row.dirty_meta === null || row.dirty_meta === undefined ? null : (JSON.parse(String(row.dirty_meta)) as DirtyArcMeta),
+})
+
+const PLACE_COLS =
+  'place_key, kind, rev, digest, symbol_digests, message_id, inhibited, inhibit_reason, holder_task_id, holder_epoch, last_wave_id, updated_at'
+const ARC_COLS =
+  'task_id, epoch, place_key, arc_kind, pinned_rev, selectors, pinned_digests, on_drift, strict_wildcard, dirty, signaled_rev, dirty_meta'
 
 /** The tables on a SQL database. */
 export function sqlTables(db: Db): MessageTables {
@@ -381,18 +458,349 @@ export function sqlTables(db: Db): MessageTables {
     return out
   }
 
+  async function readPlace(placeKey: string): Promise<PlaceRow | null> {
+    const [found] = await db.all({ text: `select ${PLACE_COLS} from board_places where place_key = $1`, values: [clean(placeKey)] })
+    return found ? parsePlace(found) : null
+  }
+
+  async function readArcs(filter: ClaimArcFilter = {}): Promise<ClaimArcRow[]> {
+    const p = new Params()
+    const where: string[] = []
+    if (filter.taskId !== undefined) where.push(`task_id = ${p.add(filter.taskId)}`)
+    if (filter.epoch !== undefined) where.push(`epoch = ${p.add(filter.epoch)}`)
+    if (filter.placeKey !== undefined) where.push(`place_key = ${p.add(clean(filter.placeKey))}`)
+    if (filter.placeKeys !== undefined) {
+      if (filter.placeKeys.length === 0) return []
+      where.push(`place_key in (${p.list([...new Set(filter.placeKeys.map(clean))])})`)
+    }
+    if (filter.arcKind !== undefined) where.push(`arc_kind = ${p.add(filter.arcKind)}`)
+    if (filter.dirtyOnly) where.push(`dirty = ${p.add(true)}`)
+    const rows = await db.all({
+      text: `select ${ARC_COLS} from board_claim_arcs${where.length ? ` where ${where.join(' and ')}` : ''} order by task_id, epoch, place_key, arc_kind`,
+      values: p.values,
+    })
+    return rows.map(parseArc)
+  }
+
+  /** Builds the SQL writes for Petri net place and claim-arc projections, inside the event's commit transaction. */
+  async function petriStatements(event: BoardEvent, change: Change, beforeMessage: Message | undefined): Promise<Sql[]> {
+    const out: Sql[] = []
+    const createdAt = event.createdAt instanceof Date ? event.createdAt : new Date(event.createdAt)
+    const nowMs = createdAt.getTime()
+    const nowIso = createdAt.toISOString()
+    const holdsBefore = (epoch: number) => beforeMessage?.task?.state === 'claimed' && beforeMessage.task.epoch === epoch
+
+    switch (event.type) {
+      case 'place.updated': {
+        const payload = event.payload
+        const key = clean(payload.placeKey)
+        const [existing, readArcsOnPlace] = await Promise.all([
+          readPlace(key),
+          readArcs({ placeKey: key, arcKind: 'read' }),
+        ])
+        const nextMessageId = payload.messageId !== undefined ? payload.messageId : (existing?.messageId ?? null)
+        out.push({
+          text: `insert into board_places
+  (place_key, kind, rev, digest, symbol_digests, message_id, inhibited, inhibit_reason, holder_task_id, holder_epoch, last_wave_id, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  on conflict (place_key) do update set
+    kind = excluded.kind,
+    rev = excluded.rev,
+    digest = excluded.digest,
+    symbol_digests = excluded.symbol_digests,
+    message_id = excluded.message_id,
+    last_wave_id = excluded.last_wave_id,
+    updated_at = excluded.updated_at`,
+          values: [
+            key,
+            payload.kind,
+            payload.rev,
+            payload.digest ?? null,
+            payload.symbolDigests ? JSON.stringify(payload.symbolDigests) : null,
+            nextMessageId,
+            existing?.inhibited ?? false,
+            existing?.inhibitReason ?? null,
+            existing?.holderTaskId ?? null,
+            existing?.holderEpoch ?? null,
+            clean(payload.waveId),
+            nowMs,
+          ],
+        })
+        for (const arc of readArcsOnPlace) {
+          if (arc.onDrift === 'advisory') continue
+          const match = matchReadDrift({
+            selectors: arc.selectors,
+            pinnedRev: arc.pinnedRev ?? 0,
+            pinnedDigests: arc.pinnedDigests,
+            strictWildcard: arc.strictWildcard,
+            oldRev: existing?.rev ?? 0,
+            oldDigest: existing?.digest ?? null,
+            oldSymbolDigests: existing?.symbolDigests ?? null,
+            newRev: payload.rev,
+            newDigest: payload.digest ?? null,
+            newSymbolDigests: payload.symbolDigests ?? null,
+            changeKind: payload.changeKind,
+          })
+          if (!match.drifted) continue
+          const isP0 =
+            arc.onDrift === 'cancel' ||
+            ((payload.changeKind === 'breaking' || payload.changeKind === 'retracted') && isTier1Semantic(key, payload.kind))
+          const prev = arc.dirtyMeta
+          const mergedSymbols =
+            prev?.changedSymbols || match.changedSymbols
+              ? [...new Set([...(prev?.changedSymbols ?? []), ...(match.changedSymbols ?? [])])]
+              : undefined
+          const nextMeta: DirtyArcMeta = {
+            fromRev: prev ? prev.fromRev : (arc.pinnedRev ?? 0),
+            toRev: payload.rev,
+            ...(mergedSymbols && mergedSymbols.length > 0 ? { changedSymbols: mergedSymbols } : {}),
+            reason: payload.summary ?? `${payload.changeKind} update on ${payload.placeKey}`,
+            ...(payload.messageId !== undefined ? { messageId: payload.messageId } : {}),
+            waveId: payload.waveId,
+            hopDepth: payload.hopDepth,
+            lineage: [...payload.lineage],
+            tier: isP0 ? 'P0' : 'P1',
+            firstAt: prev?.pending ? prev.firstAt : nowIso,
+            latestAt: nowIso,
+            pending: !isP0,
+          }
+          out.push({
+            text: `update board_claim_arcs set dirty = $1, dirty_meta = $2 where task_id = $3 and epoch = $4 and place_key = $5 and arc_kind = 'read'`,
+            values: [true, JSON.stringify(nextMeta), arc.taskId, arc.epoch, key],
+          })
+        }
+        return out
+      }
+
+      case 'place.inhibited': {
+        const payload = event.payload
+        const key = clean(payload.placeKey)
+        const existing = await readPlace(key)
+        out.push({
+          text: `insert into board_places
+  (place_key, kind, rev, digest, symbol_digests, message_id, inhibited, inhibit_reason, holder_task_id, holder_epoch, last_wave_id, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  on conflict (place_key) do update set
+    kind = excluded.kind,
+    message_id = excluded.message_id,
+    inhibited = excluded.inhibited,
+    inhibit_reason = excluded.inhibit_reason,
+    updated_at = excluded.updated_at`,
+          values: [
+            key,
+            payload.kind,
+            existing?.rev ?? 0,
+            existing?.digest ?? null,
+            existing?.symbolDigests ? JSON.stringify(existing.symbolDigests) : null,
+            payload.messageId !== undefined ? payload.messageId : (existing?.messageId ?? null),
+            true,
+            clean(payload.reason),
+            existing?.holderTaskId ?? null,
+            existing?.holderEpoch ?? null,
+            existing?.lastWaveId ?? null,
+            nowMs,
+          ],
+        })
+        return out
+      }
+
+      case 'place.cleared': {
+        const payload = event.payload
+        const key = clean(payload.placeKey)
+        const existing = await readPlace(key)
+        out.push({
+          text: `insert into board_places
+  (place_key, kind, rev, digest, symbol_digests, message_id, inhibited, inhibit_reason, holder_task_id, holder_epoch, last_wave_id, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  on conflict (place_key) do update set
+    inhibited = excluded.inhibited,
+    inhibit_reason = excluded.inhibit_reason,
+    updated_at = excluded.updated_at`,
+          values: [
+            key,
+            payload.kind,
+            existing?.rev ?? 0,
+            existing?.digest ?? null,
+            existing?.symbolDigests ? JSON.stringify(existing.symbolDigests) : null,
+            existing?.messageId ?? null,
+            false,
+            null,
+            existing?.holderTaskId ?? null,
+            existing?.holderEpoch ?? null,
+            existing?.lastWaveId ?? null,
+            nowMs,
+          ],
+        })
+        return out
+      }
+
+      case 'claim.arcs_added': {
+        if (!holdsBefore(event.payload.epoch)) return out
+        const { id, epoch, arcs } = event.payload
+        for (const arc of arcs) {
+          const key = clean(arc.placeKey)
+          out.push({
+            text: `insert into board_claim_arcs
+  (task_id, epoch, place_key, arc_kind, pinned_rev, selectors, pinned_digests, on_drift, strict_wildcard, dirty, signaled_rev, dirty_meta)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  on conflict (task_id, epoch, place_key, arc_kind) do update set
+    pinned_rev = excluded.pinned_rev,
+    selectors = excluded.selectors,
+    pinned_digests = excluded.pinned_digests,
+    on_drift = excluded.on_drift,
+    strict_wildcard = excluded.strict_wildcard,
+    dirty = excluded.dirty,
+    signaled_rev = excluded.signaled_rev,
+    dirty_meta = excluded.dirty_meta`,
+            values: [
+              id,
+              epoch,
+              key,
+              arc.arcKind,
+              arc.pinnedRev ?? null,
+              arc.selectors ? JSON.stringify(arc.selectors) : null,
+              arc.pinnedDigests ? JSON.stringify(arc.pinnedDigests) : null,
+              arc.onDrift ?? (arc.arcKind === 'inhibit' ? 'cancel' : 'steer'),
+              arc.strictWildcard ?? false,
+              false,
+              null,
+              null,
+            ],
+          })
+          if (arc.arcKind === 'write') {
+            const existing = await readPlace(key)
+            out.push({
+              text: `insert into board_places
+  (place_key, kind, rev, digest, symbol_digests, message_id, inhibited, inhibit_reason, holder_task_id, holder_epoch, last_wave_id, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  on conflict (place_key) do update set
+    holder_task_id = excluded.holder_task_id,
+    holder_epoch = excluded.holder_epoch,
+    updated_at = excluded.updated_at`,
+              values: [
+                key,
+                existing?.kind ?? placeKindOf(key),
+                existing?.rev ?? 0,
+                existing?.digest ?? null,
+                existing?.symbolDigests ? JSON.stringify(existing.symbolDigests) : null,
+                existing?.messageId ?? null,
+                existing?.inhibited ?? false,
+                existing?.inhibitReason ?? null,
+                id,
+                epoch,
+                existing?.lastWaveId ?? null,
+                nowMs,
+              ],
+            })
+          }
+        }
+        return out
+      }
+
+      case 'claim.signaled': {
+        if (!holdsBefore(event.payload.epoch)) return out
+        const { id, epoch, tier, items } = event.payload
+        const arcs = await readArcs({ taskId: id, epoch, arcKind: 'read' })
+        const byPlace = new Map(arcs.map((a) => [a.placeKey, a]))
+        for (const item of items) {
+          const arc = byPlace.get(clean(item.placeKey))
+          if (!arc) continue
+          const nextMeta = arc.dirtyMeta ? { ...arc.dirtyMeta, pending: false, tier } : null
+          out.push({
+            text: `update board_claim_arcs set signaled_rev = $1, dirty_meta = $2 where task_id = $3 and epoch = $4 and place_key = $5 and arc_kind = 'read'`,
+            values: [item.toRev, nextMeta ? JSON.stringify(nextMeta) : null, id, epoch, arc.placeKey],
+          })
+        }
+        return out
+      }
+
+      case 'claim.repinned': {
+        if (!holdsBefore(event.payload.epoch)) return out
+        const { id, epoch, updates } = event.payload
+        const arcs = await readArcs({ taskId: id, epoch, arcKind: 'read' })
+        const byPlace = new Map(arcs.map((a) => [a.placeKey, a]))
+        for (const update of updates) {
+          const arc = byPlace.get(clean(update.placeKey))
+          if (!arc) continue
+          const nextDigests = update.toDigests !== undefined ? update.toDigests : arc.pinnedDigests
+          const stillDirty = arc.dirtyMeta !== null && update.toRev < arc.dirtyMeta.toRev
+          const nextMeta = stillDirty ? { ...arc.dirtyMeta!, fromRev: update.toRev } : null
+          out.push({
+            text: `update board_claim_arcs set pinned_rev = $1, pinned_digests = $2, dirty = $3, dirty_meta = $4 where task_id = $5 and epoch = $6 and place_key = $7 and arc_kind = 'read'`,
+            values: [
+              update.toRev,
+              nextDigests ? JSON.stringify(nextDigests) : null,
+              stillDirty,
+              nextMeta ? JSON.stringify(nextMeta) : null,
+              id,
+              epoch,
+              arc.placeKey,
+            ],
+          })
+        }
+        return out
+      }
+
+      case 'wave.dampened': {
+        const { waveId, placeKey } = event.payload
+        const key = clean(placeKey)
+        const dirtyArcs = await readArcs({ placeKey: key, arcKind: 'read', dirtyOnly: true })
+        for (const arc of dirtyArcs) {
+          if (!arc.dirtyMeta || arc.dirtyMeta.waveId !== waveId || arc.dirtyMeta.tier === 'P0') continue
+          const nextMeta: DirtyArcMeta = { ...arc.dirtyMeta, tier: 'P2', pending: false }
+          out.push({
+            text: `update board_claim_arcs set dirty_meta = $1 where task_id = $2 and epoch = $3 and place_key = $4 and arc_kind = 'read'`,
+            values: [JSON.stringify(nextMeta), arc.taskId, arc.epoch, key],
+          })
+        }
+        return out
+      }
+
+      case 'task.completed':
+      case 'task.failed':
+      case 'task.released':
+      case 'task.expired': {
+        if (!change.message) return out
+        const { id, epoch } = event.payload
+        out.push({ text: 'delete from board_claim_arcs where task_id = $1 and epoch = $2', values: [id, epoch] })
+        out.push({
+          text: 'update board_places set holder_task_id = null, holder_epoch = null where holder_task_id = $1 and holder_epoch = $2',
+          values: [id, epoch],
+        })
+        return out
+      }
+
+      case 'task.canceled':
+      case 'task.blocked': {
+        if (!change.message) return out
+        const { id } = event.payload
+        out.push({ text: 'delete from board_claim_arcs where task_id = $1', values: [id] })
+        out.push({
+          text: 'update board_places set holder_task_id = null, holder_epoch = null where holder_task_id = $1',
+          values: [id],
+        })
+        return out
+      }
+
+      default:
+        return out
+    }
+  }
+
   /** Claims `event` (only if it's the next one, with `next`) and writes what it changes, atomically. */
   async function commit(event: BoardEvent, next: boolean): Promise<boolean> {
     // Only once the event before it has landed: until then, what it reads could be older than the
     // state it would fold onto. After, only this event moves the position, and its claim checks that.
     if (next && position(await db.all(positionSql)) !== event.index - 1) return false
     const id = concernedMessageId(event)
-    const [change, sync] = await Promise.all([
-      id === null ? {} : before(event, id).then((read) => project(read, event)),
+    const [beforeRead, sync] = await Promise.all([
+      id === null ? undefined : before(event, id),
       syncBefore(event).then((read) => projectSync(read, event)),
     ])
+    const change = beforeRead ? project(beforeRead, event) : {}
+    const petri = await petriStatements(event, change, beforeRead?.message)
     const written = payload(event, change, sync)
-    return db.commit(next ? claimNext(event.index) : claim(event.index), statements(event.index, written))
+    return db.commit(next ? claimNext(event.index) : claim(event.index), [...statements(event.index, written), ...petri])
   }
 
   function threadsQuery(filter: MessageFilter, page: ThreadsPage): Sql {
@@ -563,6 +971,29 @@ order by m.id`,
       })
       return rows.map((found) => parse(found)!)
     },
+
+    place: (placeKey) => readPlace(placeKey),
+
+    async places(filter: PlaceFilter = {}) {
+      const p = new Params()
+      const where: string[] = []
+      if (filter.kind !== undefined) where.push(`kind = ${p.add(filter.kind)}`)
+      if (filter.prefix !== undefined) {
+        const prefix = `cast(${p.add(clean(filter.prefix))} as text)`
+        where.push(`substr(place_key, 1, length(${prefix})) = ${prefix}`)
+      }
+      if (filter.inhibited !== undefined) where.push(`inhibited = ${p.add(filter.inhibited)}`)
+      if (filter.heldOnly) where.push('holder_task_id is not null')
+      const limitClause = filter.limit !== undefined ? ` limit ${p.add(filter.limit)}` : ''
+      const query: Sql = {
+        text: `select ${PLACE_COLS} from board_places${where.length ? ` where ${where.join(' and ')}` : ''} order by place_key${limitClause}`,
+        values: p.values,
+      }
+      const [positions, rows] = await db.read([positionSql, query])
+      return { places: rows!.map(parsePlace), position: position(positions!) }
+    },
+
+    claimArcs: (filter) => readArcs(filter),
 
     close: () => db.close(),
   }

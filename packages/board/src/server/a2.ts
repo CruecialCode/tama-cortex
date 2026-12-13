@@ -713,7 +713,15 @@ function build(options: A2Options, binding: BoardBinding) {
       taskLimits.lease(body.lease)
       const identity = await identityOf(caller)
       const { principal } = identity
-      const about = { needs: body.needs, for: body.for, claim: body.claim, lease: body.lease, token: body.token }
+      const about = {
+        needs: body.needs,
+        for: body.for,
+        claim: body.claim,
+        lease: body.lease,
+        token: body.token,
+        arcs: body.arcs,
+        onBudgetExhausted: body.onBudgetExhausted,
+      }
       if (body.re !== undefined) return tasks.adopt(identity, messageAt(body.re), about)
       // A new thread, posted as any is: `post` where it lands, and `label` for the labels it carries.
       const proofs = await authorizePost(writes, principal.access, { channel: body.channel, labels: body.labels })
@@ -764,18 +772,18 @@ function build(options: A2Options, binding: BoardBinding) {
       taskLimits.from(body.from)
       return tasks.claimReady(await identityOf(caller), body, signal)
     },
-    async claimTask(caller, { id, lease, token }) {
+    async claimTask(caller, { id, lease, token, arcs, onBudgetExhausted }) {
       taskLimits.lease(lease)
-      return tasks.claim(await identityOf(caller), messageAt(id), lease, token)
+      return tasks.claim(await identityOf(caller), messageAt(id), lease, token, { arcs, onBudgetExhausted })
     },
     async renewTask(caller, { id, epoch, token, lease }) {
       taskLimits.lease(lease)
       return tasks.renew(await identityOf(caller), messageAt(id), { epoch, token }, lease)
     },
     releaseTask: async (caller, { id, epoch, token }) => tasks.settle(await identityOf(caller), messageAt(id), { epoch, token }, { type: 'task.released' }),
-    async completeTask(caller, { id, epoch, token, result }) {
+    async completeTask(caller, { id, epoch, token, result, produces }) {
       taskLimits.note('result', result)
-      return tasks.settle(await identityOf(caller), messageAt(id), { epoch, token }, { type: 'task.completed', result: result ?? null })
+      return tasks.settle(await identityOf(caller), messageAt(id), { epoch, token }, { type: 'task.completed', result: result ?? null, produces })
     },
     async failTask(caller, { id, epoch, token, reason }) {
       taskLimits.note('reason', reason)
@@ -797,6 +805,16 @@ function build(options: A2Options, binding: BoardBinding) {
       taskLimits.note('reason', reason)
       return tasks.cancel(await identityOf(caller), messageAt(id), reason)
     },
+    taskArcs: async (caller, { id }) => tasks.taskArcs(await identityOf(caller), messageAt(id)),
+    attachTaskArcs: async (caller, { id, epoch, token, arcs }) =>
+      tasks.attachArcs(await identityOf(caller), messageAt(id), { epoch, token }, arcs),
+    repinTaskArcs: async (caller, { id, epoch, token, updates }) =>
+      tasks.repinArcs(await identityOf(caller), messageAt(id), { epoch, token }, updates),
+    flushTaskSignals: async (caller, input) => tasks.flushSignals(await identityOf(caller), input?.id),
+    places: async (caller, query) => tasks.listPlaces(await identityOf(caller), query),
+    updatePlace: async (caller, body) => tasks.updatePlace(await identityOf(caller), body),
+    inhibitPlace: async (caller, body) => tasks.inhibitPlace(await identityOf(caller), body),
+    clearPlace: async (caller, body) => tasks.clearPlace(await identityOf(caller), body),
     grants: async (caller) => access.grants(await identityOf(caller)),
     createGrant: async (caller, body) => access.createGrant(await identityOf(caller), body),
     createGrants: async (caller, body) => access.createGrants(await identityOf(caller), body),
