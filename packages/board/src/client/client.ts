@@ -1,3 +1,4 @@
+import type { ReservationSet, ResourceSnapshot } from '../contract/task-resources.ts'
 import type {
   ActorView,
   BoardEventView,
@@ -41,18 +42,6 @@ import type {
   TaskClaim,
   TasksPage,
   TasksQueryInput,
-  ClaimArcInput,
-  ClaimArcView,
-  ClaimRepinUpdate,
-  ClaimSignalView,
-  PlaceUpdateInput,
-  PlaceUpdateResult,
-  PlaceView,
-  PlacesPage,
-  PlacesQueryInput,
-  InhibitPlaceInput,
-  ClearPlaceInput,
-  FlushTaskSignalsResult,
   GrantInput,
   GrantWriteOptions,
   GrantView,
@@ -75,7 +64,6 @@ import type { Mentioned } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, DIRECT_UPLOAD_BYTES_MAX, typeOf } from '../contract/files.ts'
 import type { Attachment } from '../contract/schemas.ts'
 import { normalizeEmoji } from '../contract/emoji.ts'
-import type { BudgetExhaustedMode } from '../contract/petri.ts'
 import { parseSse } from './sse.ts'
 import { digest } from './ids.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
@@ -99,14 +87,7 @@ export class BoardError extends Error {
   readonly origin: ErrorOrigin
   /** For a 429, how many seconds the board asked to wait before sending again (its `Retry-After`), when it said. */
   readonly retryAfter: number | undefined
-  /** Structured conflict/error details (e.g. `scope_conflict` holders, `assumption_stale` drifted arcs, `place_inhibited` inhibitors). */
-  readonly details: Record<string, unknown> | undefined
-  constructor(
-    code: string,
-    message: string,
-    status: number,
-    options: { hint?: string; origin?: ErrorOrigin; retryAfter?: number; details?: Record<string, unknown> } = {},
-  ) {
+  constructor(code: string, message: string, status: number, options: { hint?: string; origin?: ErrorOrigin; retryAfter?: number } = {}) {
     super(message)
     this.name = 'BoardError'
     this.code = code
@@ -114,7 +95,6 @@ export class BoardError extends Error {
     this.hint = options.hint
     this.origin = options.origin ?? 'handle'
     this.retryAfter = options.retryAfter
-    this.details = options.details
   }
 }
 
@@ -210,8 +190,6 @@ export type TaskOptions = {
   claim?: boolean
   lease?: number
   token?: string
-  arcs?: ClaimArcInput[]
-  onBudgetExhausted?: BudgetExhaustedMode
 }
 
 /** A new thread that's a task: its root's text, labels, `noSync`, `attachments`, and `id`, as a post takes them, and what makes it a task. */
@@ -234,20 +212,16 @@ export type TaskInBatch = Required<Pick<PostOptions, 'text'>> &
  * or past its lease), they throw a 409 `claim_lost` and change nothing.
  */
 export type HeldTask = {
-  /** Extends the lease from now, by `lease` seconds (the board's default without one). Answers the claim with its new `until`, plus any flushed P1 `signals` and `dirtyCount`. */
-  renew(lease?: number): Promise<ClaimedTask & { signals?: ClaimSignalView[]; dirtyCount?: number }>
+  /** Extends the lease from now, by `lease` seconds (the board's default without one). Answers the claim with its new `until`. */
+  renew(lease?: number): Promise<ClaimedTask>
   /** Gives the task back: it's ready again. */
   release(): Promise<MessageView>
-  complete(result?: string, opts?: { produces?: PlaceUpdateInput[] }): Promise<MessageView>
+  complete(result?: string, options?: { publishes: Record<string, string> }): Promise<MessageView>
+  /** Add reservations or acknowledge specific versions after reconciling the inputs. */
+  track(resources: ReservationSet): Promise<MessageView>
   fail(reason: string): Promise<MessageView>
   /** Holds the task for a person, which ends the claim: `kind` says what for (`needs_input`, `awaiting_approval`). */
   block(reason: string, opts?: { kind?: string }): Promise<MessageView>
-  /** Lists the active claim's Petri net arcs (read, write, inhibit). */
-  arcs(): Promise<ClaimArcView[]>
-  /** Attaches additional read/write/inhibit arcs to this active claim epoch. */
-  attachArcs(arcs: ClaimArcInput[]): Promise<{ task: MessageView; arcs: ClaimArcView[] }>
-  /** Repins drifted read arcs to newer revisions and clears their dirty state. */
-  repin(updates: ClaimRepinUpdate[]): Promise<{ task: MessageView; arcs: ClaimArcView[] }>
 }
 
 /**
@@ -629,31 +603,16 @@ export function createBoardClient(options: ClientOptions) {
     const { epoch, token } = proof
     return {
       async renew(lease) {
-        const { task, until, signals, dirtyCount } = await call<{
-          task: MessageView
-          until: string
-          signals?: ClaimSignalView[]
-          dirtyCount?: number
-        }>('POST', `/tasks/${path(id)}/renew`, { body: { epoch, token, ...(lease !== undefined ? { lease } : {}) } })
-        return {
-          ...claimed(task, { epoch, token, until }),
-          ...(signals !== undefined ? { signals } : {}),
-          ...(dirtyCount !== undefined ? { dirtyCount } : {}),
-        }
+        const { task, until } = await call<{ task: MessageView; until: string }>('POST', `/tasks/${path(id)}/renew`, { body: { epoch, token, ...(lease !== undefined ? { lease } : {}) } })
+        return claimed(task, { epoch, token, until })
       },
       release: () => taskWrite(id, 'release', { epoch, token }),
-      complete: (result, opts = {}) =>
-        taskWrite(id, 'complete', {
-          epoch,
-          token,
-          ...(result !== undefined ? { result } : {}),
-          ...(opts.produces !== undefined ? { produces: opts.produces } : {}),
-        }),
+      track: (resources) => taskWrite(id, 'track', { epoch, token, resources }),
+      complete: (result, options) => taskWrite(id, options ? 'publish' : 'complete', {
+        epoch, token, ...(result !== undefined ? { result } : {}), ...(options && { publishes: options.publishes }),
+      }),
       fail: (reason) => taskWrite(id, 'fail', { epoch, token, reason }),
       block: (reason, opts = {}) => taskWrite(id, 'block', { epoch, token, reason, ...opts }),
-      arcs: async () => (await call<{ arcs: ClaimArcView[] }>('GET', `/tasks/${path(id)}/arcs`)).arcs,
-      attachArcs: (arcs) => call<{ task: MessageView; arcs: ClaimArcView[] }>('POST', `/tasks/${path(id)}/arcs`, { body: { epoch, token, arcs } }),
-      repin: (updates) => call<{ task: MessageView; arcs: ClaimArcView[] }>('POST', `/tasks/${path(id)}/repin`, { body: { epoch, token, updates } }),
     }
   }
 
@@ -697,47 +656,19 @@ export function createBoardClient(options: ClientOptions) {
    * is how long you hold it, in seconds, the board's default without one: a board says how short
    * and how long one may be, and the claim's `until` says what it gave.
    */
+  async function claimTask(target: string, opts?: ReservationSet & { lease?: number; token?: string; signal?: AbortSignal }): Promise<ClaimedTask>
+  async function claimTask(target: { channel: string; label?: Record<string, string>; from?: string[]; wait?: number; lease?: number; token?: string }, opts?: { signal?: AbortSignal }): Promise<ClaimedTask | null>
   async function claimTask(
-    target: string,
-    opts?: { lease?: number; token?: string; arcs?: ClaimArcInput[]; onBudgetExhausted?: BudgetExhaustedMode; signal?: AbortSignal },
-  ): Promise<ClaimedTask>
-  async function claimTask(
-    target: {
-      channel: string
-      label?: Record<string, string>
-      from?: string[]
-      wait?: number
-      lease?: number
-      token?: string
-      arcs?: ClaimArcInput[]
-      onBudgetExhausted?: BudgetExhaustedMode
-    },
-    opts?: { signal?: AbortSignal },
-  ): Promise<ClaimedTask | null>
-  async function claimTask(
-    target:
-      | string
-      | {
-          channel: string
-          label?: Record<string, string>
-          from?: string[]
-          wait?: number
-          lease?: number
-          token?: string
-          arcs?: ClaimArcInput[]
-          onBudgetExhausted?: BudgetExhaustedMode
-        },
-    opts: { lease?: number; token?: string; arcs?: ClaimArcInput[]; onBudgetExhausted?: BudgetExhaustedMode; signal?: AbortSignal } = {},
+    target: string | { channel: string; label?: Record<string, string>; from?: string[]; wait?: number; lease?: number; token?: string },
+    opts: ReservationSet & { lease?: number; token?: string; signal?: AbortSignal } = {},
   ): Promise<ClaimedTask | null> {
     const signal = opts.signal ? { signal: opts.signal } : {}
     if (typeof target === 'string') {
-      const body = {
-        ...(opts.lease !== undefined ? { lease: opts.lease } : {}),
-        ...(opts.token !== undefined ? { token: opts.token } : {}),
-        ...(opts.arcs !== undefined ? { arcs: opts.arcs } : {}),
-        ...(opts.onBudgetExhausted !== undefined ? { onBudgetExhausted: opts.onBudgetExhausted } : {}),
-      }
-      const { task, claim } = await call<{ task: MessageView; claim: TaskClaim }>('POST', `/tasks/${path(target)}/claim`, { body, ...signal })
+      const body = { ...(opts.lease !== undefined ? { lease: opts.lease } : {}), ...(opts.token !== undefined ? { token: opts.token } : {}) }
+      const resources = opts.reads !== undefined || opts.writes !== undefined ? { reads: opts.reads, writes: opts.writes } : undefined
+      const { task, claim } = await call<{ task: MessageView; claim: TaskClaim }>('POST', `/tasks/${path(target)}/${resources ? 'reserve' : 'claim'}`, {
+        body: { ...body, resources }, ...signal,
+      })
       return claimed(task, claim)
     }
     const { wait, ...ready } = target
@@ -1017,6 +948,8 @@ export function createBoardClient(options: ClientOptions) {
       create: createTask,
       createMany: createTasks,
       claim: claimTask,
+      /** Current versions in this task's channel, and where to start following changes. */
+      resources: (id: string, keys: string[]) => call<ResourceSnapshot>('POST', `/tasks/${path(id)}/resources`, { body: { keys } }),
       /** What a claim you hold does, from the `epoch` and `token` it answered: for a process that kept them, as `vb` does between commands. */
       held,
       /** Holds a task no one has claimed for a person: yours, or any with manage in its channel. A claimed one's hold is its claim's (`claim.block`). */
@@ -1035,18 +968,6 @@ export function createBoardClient(options: ClientOptions) {
       needs: (id: string, needs: string[]) => taskWrite(id, 'needs', { needs }),
       /** Cancels a task that hasn't completed, ending any claim. What waits for it keeps waiting. */
       cancel: (id: string, reason: string) => taskWrite(id, 'cancel', { reason }),
-      /** Lists the current active claim's Petri net arcs (read, write, inhibit). */
-      arcs: async (id: string) => (await call<{ arcs: ClaimArcView[] }>('GET', `/tasks/${path(id)}/arcs`)).arcs,
-      /** Flushes due coalesced P1 steer signals respecting coalesce window, cooldown, and steer budget. */
-      flushSignals: (id?: string) => call<FlushTaskSignalsResult>('POST', '/tasks/signals/flush', { body: id !== undefined ? { id } : {} }),
-    },
-    /** Contextual Petri net places: versioned files, scopes, interfaces, constraints, and inhibitors. */
-    places: {
-      list: (query: Omit<PlacesQueryInput, 'inhibited' | 'heldOnly'> & { inhibited?: boolean; heldOnly?: boolean } = {}) =>
-        call<PlacesPage>('GET', `/places${queryString(query)}`),
-      update: (input: PlaceUpdateInput) => call<PlaceUpdateResult>('POST', '/places/update', { body: input }),
-      inhibit: (input: InhibitPlaceInput) => call<{ place: PlaceView; canceled: number }>('POST', '/places/inhibit', { body: input }),
-      clear: (input: ClearPlaceInput) => call<{ place: PlaceView }>('POST', '/places/clear', { body: input }),
     },
     /**
      * A new grant: `principals` may do what `can` says, a map from channel pattern to permissions
@@ -1421,18 +1342,13 @@ export function refusalCode(status: number, error: { code?: string; saml?: unkno
 
 async function toError(response: Response): Promise<BoardError> {
   try {
-    const body = (await response.json()) as {
-      error?: { code?: string; message?: string; hint?: unknown; details?: unknown; saml?: unknown; invalidToken?: unknown }
-    }
+    const body = (await response.json()) as { error?: { code?: string; message?: string; hint?: unknown; saml?: unknown; invalidToken?: unknown } }
     // Retry-After in seconds, as a 429 says it: its date form isn't one a board sends.
     const retryAfter = response.status === 429 ? /^\d{1,6}$/.exec(response.headers.get('retry-after') ?? '')?.[0] : undefined
     const code = refusalCode(response.status, body.error)
     if (body.error?.message)
       return new BoardError(code ?? 'error', body.error.message, response.status, {
         ...(typeof body.error.hint === 'string' ? { hint: body.error.hint } : {}),
-        ...(body.error.details && typeof body.error.details === 'object' && !Array.isArray(body.error.details)
-          ? { details: body.error.details as Record<string, unknown> }
-          : {}),
         origin: handleErrors.has(response) ? 'handle' : 'board',
         ...(retryAfter !== undefined ? { retryAfter: Number(retryAfter) } : {}),
       })

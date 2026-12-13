@@ -5140,6 +5140,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // it to make the batch, and its key says whether it has: a retry goes through the middleware once more on the way.
       throw notFound(`no batch of yours has id ${id}`, 'batch_not_found')
     },
+    readTaskResources: noTaskResources,
+    reserveTask: noTaskResources,
+    trackTask: noTaskResources,
+    publishTask: noTaskResources,
     async claimTask(caller, { id, lease, token: sent }, signal) {
       const who = whoOf(caller)
       const token = sent ?? newClaimToken()
@@ -5236,30 +5240,6 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     async cancelTask(caller, { id, reason }, signal) {
       const who = whoOf(caller)
       return { task: await rootOf(who, await taskWrite(who, `${await taskPath(who, id, signal)}/cancel`, { reason }, { id, signal })) }
-    },
-    async taskArcs() {
-      throw new HttpError(501, 'not_supported', 'Petri net claim arcs are not supported on Vercel API backend yet')
-    },
-    async attachTaskArcs() {
-      throw new HttpError(501, 'not_supported', 'Petri net claim arcs are not supported on Vercel API backend yet')
-    },
-    async repinTaskArcs() {
-      throw new HttpError(501, 'not_supported', 'Petri net claim arcs are not supported on Vercel API backend yet')
-    },
-    async flushTaskSignals() {
-      throw new HttpError(501, 'not_supported', 'Petri net claim signals are not supported on Vercel API backend yet')
-    },
-    async places() {
-      throw new HttpError(501, 'not_supported', 'Petri net places are not supported on Vercel API backend yet')
-    },
-    async updatePlace() {
-      throw new HttpError(501, 'not_supported', 'Petri net places are not supported on Vercel API backend yet')
-    },
-    async inhibitPlace() {
-      throw new HttpError(501, 'not_supported', 'Petri net places are not supported on Vercel API backend yet')
-    },
-    async clearPlace() {
-      throw new HttpError(501, 'not_supported', 'Petri net places are not supported on Vercel API backend yet')
     },
     events: (caller, query, signal) => eventsAs(whoOf(caller), query, signal),
     // Vercel's API keeps who's typing, and shows it where the syncs the board runs itself have the thread. A deployment's
@@ -5580,3 +5560,7 @@ export type VercelBackend = ReturnType<typeof createVercel>
 
 /** A board as Vercel's API lists a team's: `private` is one only its members see, `team` one the whole team does. */
 export type VercelBoardListed = { id: string; name: string; teamId?: string; visibility?: 'team' | 'private' }
+
+async function noTaskResources(): Promise<never> {
+  throw new HttpError(501, 'no_task_resources', "Vercel's board doesn't support task resources; use a local or Postgres board")
+}

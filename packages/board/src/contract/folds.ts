@@ -3,58 +3,10 @@
 import { canonicalEmoji } from './emoji.ts'
 import { own, setOwn } from './own.ts'
 import { actorKind, authorView, TASK_LABEL, type ActorKind, type Attachment, type Author, type Labels, type TaskState } from './schemas.ts'
+import type { ReservationSet } from './task-resources.ts'
 import type { BoardEvent } from './events.ts'
 import { externalMessageKey, isThreadTarget, type Link, type Origin } from './external.ts'
 import { actorAbove, actorParts, type Via } from './profiles.ts'
-import { mergeAbsorbedWave, type AbsorbedWave, type BudgetExhaustedMode, type DeliveryTier } from './petri.ts'
-
-export type DirtyArc = {
-  placeKey: string
-  fromRev: number
-  toRev: number
-  changedSymbols?: string[]
-  reason: string
-  messageId?: number | null
-  waveId: string
-  hopDepth: number
-  lineage?: string[]
-  at: string
-  tier: DeliveryTier
-}
-
-export type PendingSteer = {
-  placeKey: string
-  fromRev: number
-  toRev: number
-  changedSymbols?: string[]
-  reason: string
-  messageId?: number | null
-  waveId: string
-  hopDepth: number
-  lineage?: string[]
-  firstAt: string
-  latestAt: string
-}
-
-export type ClaimInvalidation = {
-  reason: 'inhibited' | 'breaking' | 'retracted' | 'preempted' | 'canceled'
-  placeKey: string
-  atRev: number
-  messageId?: number | null
-}
-
-export type ClaimState = {
-  actor: string
-  until: string
-  token: string
-  onBudgetExhausted?: BudgetExhaustedMode
-  dirtyArcs?: DirtyArc[]
-  steersDelivered?: number
-  lastSteerAt?: string | null
-  pendingSteers?: PendingSteer[]
-  absorbedWaves?: AbsorbedWave[]
-  invalidated?: ClaimInvalidation | null
-}
 
 // A2 clones state at every read and snapshot boundary, so these folds mutate
 // in place: an event costs O(1) instead of a copy of every message. A key a
@@ -88,7 +40,7 @@ export type Task = {
   /** How many times it's been claimed: a claim's writes carry the epoch it was made at. */
   epoch: number
   /** Who holds it, until when. `token` is the SHA-256 of the claim's secret, hex. */
-  claim: ClaimState | null
+  claim: { actor: string; until: string; token: string; resources?: ReservationSet } | null
   blocked: { kind: string | null; reason: string } | null
   /** What it came to, once it's completed. */
   result: string | null
@@ -288,10 +240,7 @@ function foldMessage(state: MessagesState, event: BoardEvent): Message | undefin
     case 'task.blocked':
     case 'task.unblocked':
     case 'task.canceled':
-    case 'task.reopened':
-    case 'claim.arcs_added':
-    case 'claim.repinned':
-    case 'claim.signaled': {
+    case 'task.reopened': {
       const message = state.byId[event.payload.id]
       if (!message?.task || !foldTask(message.task, event)) return undefined
       return labeled(message)
@@ -310,7 +259,7 @@ function labeled(message: Message): Message {
 /** Who set something a task has, and the version of its message that was true at. */
 type SetBy = { author: Author; at: number }
 
-type TaskEvent = Extract<BoardEvent, { type: `task.${string}` | `claim.${string}` }>
+type TaskEvent = Extract<BoardEvent, { type: `task.${string}` }>
 
 /** Keeps who just set `task.for`, in the event at `index`: no one, for a task that's now for anyone. */
 function assignedNow(task: Task, by: Author, index: number): void {
@@ -373,21 +322,17 @@ function foldTask(task: Task, event: Exclude<TaskEvent, { type: 'task.created' }
       task.state = 'ready'
       return true
     case 'task.claimed': {
-      const { epoch, until, token, by, onBudgetExhausted } = event.payload
+      const { epoch, until, token, by } = event.payload
       if (task.state !== 'ready' || epoch !== task.epoch + 1) return false
       task.state = 'claimed'
       task.epoch = epoch
-      task.claim = {
-        actor: by.actor,
-        until,
-        token,
-        ...(onBudgetExhausted ? { onBudgetExhausted } : {}),
-      }
+      task.claim = { actor: by.actor, until, token, ...(event.payload.resources && { resources: event.payload.resources }) }
       return true
     }
     case 'task.renewed':
       if (!holds(task, event.payload.epoch)) return false
       task.claim!.until = event.payload.until
+      if (event.payload.resources) task.claim!.resources = event.payload.resources
       return true
     case 'task.released':
     case 'task.expired':
@@ -432,83 +377,6 @@ function foldTask(task: Task, event: Exclude<TaskEvent, { type: 'task.created' }
       task.state = 'ready'
       task.reason = null
       return true
-    case 'claim.arcs_added':
-      return holds(task, event.payload.epoch)
-    case 'claim.signaled': {
-      if (!holds(task, event.payload.epoch)) return false
-      const claim = task.claim!
-      const { signal, tier, waveId, hopDepth, lineage, invalidationReason, items } = event.payload
-      const at = iso(event.createdAt)
-      claim.absorbedWaves = mergeAbsorbedWave(claim.absorbedWaves, {
-        waveId,
-        maxHopDepth: hopDepth,
-        lineage: lineage && lineage.length > 0 ? lineage : items.map((item) => item.placeKey),
-      })
-      const dirty = claim.dirtyArcs ? [...claim.dirtyArcs] : []
-      for (const item of items) {
-        const idx = dirty.findIndex((d) => d.placeKey === item.placeKey)
-        const entry: DirtyArc = {
-          placeKey: item.placeKey,
-          fromRev: idx >= 0 ? dirty[idx]!.fromRev : item.fromRev,
-          toRev: item.toRev,
-          ...(item.changedSymbols ? { changedSymbols: [...item.changedSymbols] } : {}),
-          reason: item.reason,
-          ...(item.messageId !== undefined ? { messageId: item.messageId } : {}),
-          waveId,
-          hopDepth,
-          ...(lineage ? { lineage: [...lineage] } : {}),
-          at,
-          tier,
-        }
-        if (idx >= 0) dirty[idx] = entry
-        else dirty.push(entry)
-      }
-      claim.dirtyArcs = dirty
-      if (signal === 'steer' && tier === 'P1') {
-        claim.steersDelivered = (claim.steersDelivered ?? 0) + 1
-        claim.lastSteerAt = at
-        if (claim.pendingSteers) {
-          const signaledKeys = new Set(items.map((item) => item.placeKey))
-          const remaining = claim.pendingSteers.filter((p) => !signaledKeys.has(p.placeKey))
-          if (remaining.length > 0) claim.pendingSteers = remaining
-          else delete claim.pendingSteers
-        }
-      } else if (signal === 'cancel' && tier === 'P0') {
-        const first = items[0]!
-        claim.invalidated = {
-          reason: invalidationReason ?? 'breaking',
-          placeKey: first.placeKey,
-          atRev: first.toRev,
-          ...(first.messageId !== undefined ? { messageId: first.messageId } : {}),
-        }
-      }
-      return true
-    }
-    case 'claim.repinned': {
-      if (!holds(task, event.payload.epoch)) return false
-      const claim = task.claim!
-      for (const wave of event.payload.absorbedWaves ?? []) {
-        claim.absorbedWaves = mergeAbsorbedWave(claim.absorbedWaves, wave)
-      }
-      const updatesByPlace = new Map(event.payload.updates.map((u) => [u.placeKey, u]))
-      if (claim.dirtyArcs) {
-        const remaining = claim.dirtyArcs.filter((arc) => {
-          const update = updatesByPlace.get(arc.placeKey)
-          return !update || update.toRev < arc.toRev
-        })
-        if (remaining.length > 0) claim.dirtyArcs = remaining
-        else delete claim.dirtyArcs
-      }
-      if (claim.pendingSteers) {
-        const remaining = claim.pendingSteers.filter((steer) => {
-          const update = updatesByPlace.get(steer.placeKey)
-          return !update || update.toRev < steer.toRev
-        })
-        if (remaining.length > 0) claim.pendingSteers = remaining
-        else delete claim.pendingSteers
-      }
-      return true
-    }
   }
 }
 

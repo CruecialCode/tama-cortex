@@ -7,7 +7,7 @@ import { own, setOwn } from './own.ts'
 
 export const messagesReducer = reducer({
   contract: boardContract,
-  name: 'board.messages.v6',
+  name: 'board.messages.v5',
   initialState: { byId: {}, replies: {} } as MessagesState,
 }).fold(foldMessages)
 

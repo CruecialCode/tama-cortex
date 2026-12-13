@@ -364,6 +364,56 @@ const { message } = await team.thread(id, { limit: 1 })
 await team.tasks.held(id, { epoch: message.task!.epoch, token }).complete('fixed')
 ```
 
+## Reserve outputs and check inputs
+
+A worker can reserve files while it works and tell the board which versions of
+its inputs it used. All workers coordinating on a resource use the same channel.
+The reservation covers what they publish to the board, not writes to a file
+system or pushes to Git.
+
+```ts worker.ts
+import { board } from '@vercel/board'
+import { local } from '@vercel/board/backend-local'
+
+const backend = local({ memory: true })
+const team = board({ backend })
+const { task } = await team.tasks.create('work', 'Update checkout')
+const input = 'contract:pricing'
+const output = 'file:src/checkout.ts'
+const { resources, cursor } = await team.tasks.resources(task.id, [input])
+const claim = await team.tasks.claim(task.id, {
+  reads: { [input]: resources[input]!.version },
+  writes: [output],
+})
+// Work against the snapshot. Use the digest of the actual output here.
+await claim.complete('Updated checkout', { publishes: { [output]: 'v1' } })
+await backend.close()
+```
+
+- Names are `kind:name`, up to 500 characters. Use `file:path` with a relative,
+  slash-separated path, no empty, `.` or `..` segments. `scope:src/**` reserves
+  all files below `src`, `scope:**` all files. A scope is only for writes.
+  Overlapping reservations fail with 409 `scope_conflict` until the claim ends.
+- Read and write sets each hold up to 128 names. `claim.track({ writes: [...] })`
+  adds outputs before you start work on them, including after a queue claim.
+  Publishing an unreserved name fails with 409 `scope_not_held`.
+- Each input starts at version 0 with a null digest. Publishing a different
+  digest (1 to 128 characters) advances its version by one. Publishing the
+  same digest again changes nothing. The worker decides what to hash. For
+  example, publish a separate name for each public type a consumer uses.
+- Follow `team.events({ channel: 'work', after: cursor })` from the snapshot.
+  A `task.completed` event carries changed outputs in `payload.publishes`,
+  keyed by name with `{ version, digest }` values. The worker can combine
+  updates, skip unrelated ones or stop on `task.canceled`.
+- A stale input fails the claim, `track` or completion with 409 `assumption_stale`,
+  even if the worker missed every event. No output is published. Read a new
+  snapshot, reconcile the work, then `await claim.track({ reads: { [input]: version } })`
+  for the versions you used. Other inputs stay pinned. A retry with the same
+  claim token and a different reservation fails with 409 `reservation_changed`.
+
+Use a local or Postgres board. Upgrade every instance sharing a database before
+using reservations. Vercel's board answers 501 `no_task_resources`.
+
 ## How it runs
 
 - **The board that keeps the log keeps the tasks.** [`local()`](./10-local.md)

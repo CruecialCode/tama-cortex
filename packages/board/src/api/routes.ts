@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Publications, ReservationSet, ResourceKeys } from '../contract/task-resources.ts'
 import {
   ActorId,
   AttachmentId,
@@ -26,29 +27,9 @@ import {
 import { ExternalAuthor, ExternalEvent, ExternalTarget, Link as LinkSchema, LinkFile, LinkSnapshot, LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, Origin } from '../contract/external.ts'
 import type { BoardEvent } from '../contract/events.ts'
 import type { Link } from '../contract/external.ts'
-import type { Actor, Channel, ClaimInvalidation, DirtyArc, ExternalCopy, Message, Task } from '../contract/folds.ts'
-import {
-  BudgetExhaustedMode,
-  ChangeKind,
-  CLAIM_ARCS_MAX,
-  ClaimArcSpec,
-  DigestHash,
-  PlaceKey,
-  PlaceKind,
-  PRODUCES_MAX,
-  RepinUpdate,
-  SymbolDigests,
-  type AbsorbedWave,
-  type ArcKind,
-  type DampenReason,
-  type DeliveryTier,
-  type OnDrift,
-  type SignalItem,
-  type SignalKind,
-} from '../contract/petri.ts'
+import type { Actor, Channel, ExternalCopy, Message, Task } from '../contract/folds.ts'
 import type { Via } from '../contract/profiles.ts'
 import type { AccessSummary, Permission, WrittenCan } from '../server/access.ts'
-import type { DirtyArcMeta } from '../store/types.ts'
 
 /**
  * A message's, schedule's, or cursor's ID: a string clients pass back as they got it, and never
@@ -362,9 +343,6 @@ export const CreateTaskBody = z
     claim: z.boolean().optional(),
     lease: Lease.optional(),
     ...ClaimToken,
-    /** Contextual Petri net: arcs attached atomically when `claim: true`. */
-    arcs: z.array(ClaimArcSpec).max(CLAIM_ARCS_MAX).optional(),
-    onBudgetExhausted: BudgetExhaustedMode.optional(),
     id: z.string().min(1).max(200).refine(storable, 'id has a NUL character or a lone surrogate').optional(),
   })
   .refine((body) => (body.channel === undefined) !== (body.re === undefined), {
@@ -377,8 +355,6 @@ export const CreateTaskBody = z
   })
   .refine((body) => body.lease === undefined || body.claim === true, { message: '`lease` goes with `claim`', path: ['lease'] })
   .refine((body) => body.token === undefined || body.claim === true, { message: '`token` goes with `claim`', path: ['token'] })
-  .refine((body) => body.arcs === undefined || body.claim === true, { message: '`arcs` goes with `claim`', path: ['arcs'] })
-  .refine((body) => body.onBudgetExhausted === undefined || body.claim === true, { message: '`onBudgetExhausted` goes with `claim`', path: ['onBudgetExhausted'] })
 
 /** A digest of what a batch asks for: what tells the same request under an `id` from another. */
 const BatchRequest = z.string().min(1).max(64)
@@ -455,25 +431,7 @@ export const TasksQuery = z.object({
 })
 
 
-/** One place token published atomically at commit (`tasks.complete`). */
-export const ProducePlaceSpec = z.object({
-  placeKey: PlaceKey,
-  kind: PlaceKind.optional(),
-  digest: DigestHash.nullable().optional(),
-  symbolDigests: SymbolDigests.nullable().optional(),
-  changeKind: ChangeKind.optional(),
-  summary: z.string().max(500).refine(storable, 'summary has a NUL character or a lone surrogate').optional(),
-  messageId: Ref.nullable().optional(),
-})
-
-export const ClaimTaskBody = z
-  .object({
-    lease: Lease.optional(),
-    ...ClaimToken,
-    arcs: z.array(ClaimArcSpec).max(CLAIM_ARCS_MAX).optional(),
-    onBudgetExhausted: BudgetExhaustedMode.optional(),
-  })
-  .optional()
+export const ClaimTaskBody = z.object({ lease: Lease.optional(), ...ClaimToken }).optional()
 
 /**
  * Claims the oldest ready task in `channel` that has every label in `label`: one assigned to the
@@ -488,72 +446,17 @@ export const ClaimReadyTaskBody = z.object({
   lease: Lease.optional(),
   wait: z.number().min(0).max(300).optional(),
   ...ClaimToken,
-  arcs: z.array(ClaimArcSpec).max(CLAIM_ARCS_MAX).optional(),
-  onBudgetExhausted: BudgetExhaustedMode.optional(),
 })
 
 export const RenewTaskBody = z.object({ ...Claimed, lease: Lease.optional() })
 export const ReleaseTaskBody = z.object(Claimed)
-export const CompleteTaskBody = z.object({
-  ...Claimed,
-  result: SentTaskNote.optional(),
-  produces: z.array(ProducePlaceSpec).max(PRODUCES_MAX).optional(),
-})
+export const CompleteTaskBody = z.object({ ...Claimed, result: SentTaskNote.optional() })
+// Distinct routes keep older servers from accepting a claim or completion without its conditions.
+export const ReadTaskResourcesBody = z.object({ keys: ResourceKeys })
+export const ReserveTaskBody = z.object({ lease: Lease.optional(), ...ClaimToken, resources: ReservationSet })
+export const TrackTaskBody = z.object({ ...Claimed, resources: ReservationSet })
+export const PublishTaskBody = CompleteTaskBody.extend({ publishes: Publications })
 export const FailTaskBody = z.object({ ...Claimed, reason: SentTaskNote })
-
-/** Contextual Petri net: dynamically attaches `write`, `read`, or `inhibit` arcs to an active claim. */
-export const AttachTaskArcsBody = z.object({
-  ...Claimed,
-  arcs: z.array(ClaimArcSpec).min(1).max(CLAIM_ARCS_MAX),
-})
-
-/** Contextual Petri net: strictly local batch ack of drifted `read` arcs; never emits `place.updated`. */
-export const RepinTaskArcsBody = z.object({
-  ...Claimed,
-  updates: z.array(RepinUpdate).min(1).max(CLAIM_ARCS_MAX),
-})
-
-/** Contextual Petri net: flushes due coalesced P1 steer batches respecting coalesce, cooldown, and budget. */
-export const FlushTaskSignalsBody = z.object({ id: Ref.optional() }).optional()
-
-/** Contextual Petri net: lists projected place tokens. */
-export const PlacesQuery = z.object({
-  kind: PlaceKind.optional(),
-  prefix: z.string().min(1).max(500).optional(),
-  inhibited: flag.optional(),
-  heldOnly: flag.optional(),
-  limit: z.coerce.number().int().min(1).max(500).optional(),
-})
-
-/** Contextual Petri net: updates a non-commit-only semantic place (or an authorized external sync push). */
-export const UpdatePlaceBody = z.object({
-  placeKey: PlaceKey,
-  kind: PlaceKind.optional(),
-  digest: DigestHash.nullable().optional(),
-  symbolDigests: SymbolDigests.nullable().optional(),
-  changeKind: ChangeKind.optional(),
-  summary: z.string().max(500).refine(storable, 'summary has a NUL character or a lone surrogate').optional(),
-  messageId: Ref.nullable().optional(),
-  channel: ChannelPath.optional(),
-  sync: z.boolean().optional(),
-})
-
-/** Contextual Petri net: places an inhibitor token on a place, immediately canceling claims carrying an `inhibit` arc. */
-export const InhibitPlaceBody = z.object({
-  placeKey: PlaceKey,
-  kind: PlaceKind.optional(),
-  reason: z.string().min(1).max(500).refine(storable, 'reason has a NUL character or a lone surrogate'),
-  messageId: Ref.nullable().optional(),
-  channel: ChannelPath.optional(),
-})
-
-/** Contextual Petri net: clears an inhibitor token from a place. */
-export const ClearPlaceBody = z.object({
-  placeKey: PlaceKey,
-  kind: PlaceKind.optional(),
-  reason: z.string().max(500).refine(storable, 'reason has a NUL character or a lone surrogate').optional(),
-  channel: ChannelPath.optional(),
-})
 /** A hold for a person. A claimed task's comes from its claim, with the claim's `epoch` and `token`. Kind `edited` is the board's own, so none asks for it. */
 export const BlockTaskBody = z
   .object({
@@ -1194,78 +1097,11 @@ export type TaskView = Omit<Task, 'needs' | 'claim' | 'assigner' | 'needsSetter'
    */
   needsBy: Author | null
   /** Who holds it. One whose `until` has passed is over: the task is claimable, and `ready` once the board says so. */
-  claim: {
-    actor: string
-    until: string
-    onBudgetExhausted?: BudgetExhaustedMode
-    dirtyArcs?: DirtyArc[]
-    steersDelivered?: number
-    lastSteerAt?: string | null
-    absorbedWaves?: AbsorbedWave[]
-    invalidated?: ClaimInvalidation | null
-  } | null
+  claim: { actor: string; until: string; resources?: ReservationSet } | null
 }
 
 /** What a claim answers, once: `epoch` and `token` go on every write the claim makes, until `until`. */
 export type TaskClaim = { epoch: number; token: string; until: string }
-
-/** One projected place token as clients read it. */
-export type PlaceView = {
-  placeKey: string
-  kind: PlaceKind
-  rev: number
-  digest: string | null
-  symbolDigests: SymbolDigests | null
-  messageId: string | null
-  inhibited: boolean
-  inhibitReason: string | null
-  holderTaskId: string | null
-  holderEpoch: number | null
-  lastWaveId: string | null
-  updatedAt: string
-}
-
-/** One projected claim arc as clients read it. */
-export type ClaimArcView = {
-  taskId: string
-  epoch: number
-  placeKey: string
-  arcKind: ArcKind
-  pinnedRev: number | null
-  selectors: string[] | null
-  pinnedDigests: SymbolDigests | null
-  onDrift: OnDrift
-  strictWildcard: boolean
-  dirty: boolean
-  signaledRev: number | null
-  dirtyMeta: DirtyArcMeta | null
-}
-
-/** One delivered signal summary returned on `tasks.renew` when P1 batches land. */
-export type ClaimSignalView = {
-  signal: SignalKind
-  tier: DeliveryTier
-  waveId: string
-  hopDepth: number
-  lineage?: string[]
-  items: SignalItem[]
-}
-
-/** Result of updating a place or completing a task that produced places. */
-export type PlaceUpdateResult = {
-  place: PlaceView
-  signaled: number
-  dampened?: DampenReason
-}
-
-export type ClaimArcInput = z.input<typeof ClaimArcSpec>
-export type ClaimRepinUpdate = z.input<typeof RepinUpdate>
-export type PlaceUpdateInput = z.input<typeof UpdatePlaceBody>
-export type PlacesQueryInput = z.input<typeof PlacesQuery>
-export type PlacesPage = { places: PlaceView[]; cursor: string }
-export type InhibitPlaceInput = z.input<typeof InhibitPlaceBody>
-export type ClearPlaceInput = z.input<typeof ClearPlaceBody>
-export type FlushTaskSignalsResult = { delivered: number; parked: number; fenced: number }
 
 /**
  * `kind` says who wrote it: a `person` or a platform user (`external`), an agent (`profile`), or a deployment or workflow.
@@ -1630,7 +1466,7 @@ export type FollowView = ({ channel: string; thread?: undefined } | { thread: st
 }
 
 /** A failure: `code` to branch on, `message` to read, and `hint`, when the board knows one, for what fixes it. */
-export type ApiError = { error: { code: string; message: string; hint?: string; details?: Record<string, unknown> } }
+export type ApiError = { error: { code: string; message: string; hint?: string } }
 
 /** A raw platform event a sync entry received, as `GET /inbox/:key` returns it: what `sourceEvents(key)` answers. */
 export type SourceEvent = {
@@ -1706,6 +1542,10 @@ export const routes = {
   createdTasks: { method: 'GET', path: '/tasks/batch/:id', query: CreatedTasksQuery },
   /** Claims the oldest ready task in a channel or subtree: `label` where it is. Answers `{ task: null }` when none is. */
   claimReadyTask: { method: 'POST', path: '/tasks/claim', body: ClaimReadyTaskBody },
+  readTaskResources: { method: 'POST', path: '/tasks/:id/resources', body: ReadTaskResourcesBody },
+  reserveTask: { method: 'POST', path: '/tasks/:id/reserve', body: ReserveTaskBody },
+  trackTask: { method: 'POST', path: '/tasks/:id/track', body: TrackTaskBody },
+  publishTask: { method: 'POST', path: '/tasks/:id/publish', body: PublishTaskBody },
   /** Claims a task: `label` in its channel. Its answer's `claim` goes on what the claim does next. */
   claimTask: { method: 'POST', path: '/tasks/:id/claim', body: ClaimTaskBody },
   /** What a claim does, with its `epoch` and `token`: 409 `claim_lost` once it's over. */
@@ -1722,16 +1562,6 @@ export const routes = {
   /** Replaces what a task waits for, while no one holds it and it isn't finished. */
   setTaskNeeds: { method: 'POST', path: '/tasks/:id/needs', body: TaskNeedsBody },
   cancelTask: { method: 'POST', path: '/tasks/:id/cancel', body: CancelTaskBody },
-  /** Contextual Petri net: reads, attaches, or repins claim arcs and flushes due P1 steer batches. */
-  taskArcs: { method: 'GET', path: '/tasks/:id/arcs' },
-  attachTaskArcs: { method: 'POST', path: '/tasks/:id/arcs', body: AttachTaskArcsBody },
-  repinTaskArcs: { method: 'POST', path: '/tasks/:id/repin', body: RepinTaskArcsBody },
-  flushTaskSignals: { method: 'POST', path: '/tasks/signals/flush', body: FlushTaskSignalsBody },
-  /** Contextual Petri net: versioned place tokens and inhibitor gates. */
-  places: { method: 'GET', path: '/places', query: PlacesQuery },
-  updatePlace: { method: 'POST', path: '/places/update', body: UpdatePlaceBody },
-  inhibitPlace: { method: 'POST', path: '/places/inhibit', body: InhibitPlaceBody },
-  clearPlace: { method: 'POST', path: '/places/clear', body: ClearPlaceBody },
   /** Listing grants needs manage at `*`; changing one, manage at each pattern its `can` names. Team owners always may. */
   grants: { method: 'GET', path: '/grants' },
   createGrant: { method: 'POST', path: '/grants', body: GrantBody },

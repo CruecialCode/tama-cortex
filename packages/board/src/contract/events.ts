@@ -1,6 +1,7 @@
 // The board log's events, as plain zod: what a handle reads and the folds take, on any
 // backend. `contract.ts` hands them to A2 as the board's contract.
 import { z } from 'zod'
+import { ReservationSet, ResourceVersions } from './task-resources.ts'
 import {
   ActorId,
   Attachment,
@@ -24,25 +25,6 @@ import {
   TaskNote,
 } from './schemas.ts'
 import { ExternalEvent, ExternalTarget, Link, LINKS_PER_MESSAGE_MAX, Origin } from './external.ts'
-import {
-  AbsorbedWave,
-  BudgetExhaustedMode,
-  ChangeKind,
-  CLAIM_ARCS_MAX,
-  ClaimArcSpec,
-  DampenReason,
-  DeliveryTier,
-  DigestHash,
-  PlaceKey,
-  PlaceKind,
-  RepinUpdate,
-  SIGNAL_ITEMS_MAX,
-  SignalItem,
-  SignalKind,
-  SymbolDigests,
-  WAVE_LINEAGE_MAX,
-  WaveId,
-} from './petri.ts'
 
 /** The sync key a write came from, or null when it was written on the board. */
 const From = z.string().nullable()
@@ -183,19 +165,12 @@ export const boardEvents = {
     /** (server) Every task it needs has completed. `for` is who it's assigned to as it does, null for anyone: an inbox goes by that, whoever it's assigned to after. */
     'task.ready': z.object({ ...Task, for: ActorId.nullable().optional() }),
     /** (server) `by` holds it until `until`. `token` is the SHA-256 of the claim's secret, hex: no view shows it. */
-    'task.claimed': z.object({
-      ...Task,
-      epoch: Epoch,
-      until: Until,
-      token: z.string().regex(/^[0-9a-f]{64}$/),
-      by: Author,
-      onBudgetExhausted: BudgetExhaustedMode.optional(),
-    }),
-    'task.renewed': z.object({ ...Task, epoch: Epoch, until: Until, by: Author }),
+    'task.claimed': z.object({ ...Task, epoch: Epoch, until: Until, resources: ReservationSet.optional(), token: z.string().regex(/^[0-9a-f]{64}$/), by: Author }),
+    'task.renewed': z.object({ ...Task, epoch: Epoch, until: Until, resources: ReservationSet.optional(), by: Author }),
     'task.released': z.object({ ...Task, epoch: Epoch, by: Author }),
     /** (server) Its lease ran out. */
     'task.expired': z.object({ ...Task, epoch: Epoch }),
-    'task.completed': z.object({ ...Task, epoch: Epoch, result: TaskNote.nullable(), by: Author }),
+    'task.completed': z.object({ ...Task, epoch: Epoch, result: TaskNote.nullable(), publishes: ResourceVersions.optional(), by: Author }),
     'task.failed': z.object({ ...Task, epoch: Epoch, reason: TaskNote, by: Author }),
     /** Held for a person, which ends any claim. Kind `edited` is the board's: `by` edited its root, and isn't its owner. */
     'task.blocked': z.object({ ...Task, kind: TaskHoldKind.nullable(), reason: TaskNote, by: Author }),
@@ -204,71 +179,6 @@ export const boardEvents = {
     'task.canceled': z.object({ ...Task, reason: TaskNote, by: Author }),
     /** A failed task is ready again. */
     'task.reopened': z.object({ ...Task, by: Author }),
-    /** Contextual Petri net: advances a versioned place token with optional per-export `symbolDigests` and wave causality. */
-    'place.updated': z.object({
-      placeKey: PlaceKey,
-      kind: PlaceKind,
-      rev: z.number().int().positive(),
-      digest: DigestHash.nullable().optional(),
-      symbolDigests: SymbolDigests.nullable().optional(),
-      messageId: MessageId.nullable().optional(),
-      changeKind: ChangeKind,
-      waveId: WaveId,
-      hopDepth: z.number().int().nonnegative(),
-      lineage: z.array(PlaceKey).max(WAVE_LINEAGE_MAX),
-      summary: z.string().max(500).refine(storable, 'summary has a NUL character or a lone surrogate').optional(),
-      by: Author,
-    }),
-    /** Contextual Petri net: places an inhibitor token on a gate, goal, or contradiction place. */
-    'place.inhibited': z.object({
-      placeKey: PlaceKey,
-      kind: PlaceKind,
-      reason: z.string().min(1).max(500).refine(storable, 'reason has a NUL character or a lone surrogate'),
-      messageId: MessageId.nullable().optional(),
-      by: Author,
-    }),
-    /** Contextual Petri net: removes an inhibitor token from a place. */
-    'place.cleared': z.object({
-      placeKey: PlaceKey,
-      kind: PlaceKind,
-      reason: z.string().max(500).refine(storable, 'reason has a NUL character or a lone surrogate').optional(),
-      by: Author,
-    }),
-    /** Contextual Petri net: attaches `write`, symbol-filtered `read`, or `inhibit` arcs to an active claim `(id, epoch)`. */
-    'claim.arcs_added': z.object({
-      ...Task,
-      epoch: Epoch,
-      arcs: z.array(ClaimArcSpec).min(1).max(CLAIM_ARCS_MAX),
-      by: Author,
-    }),
-    /** Contextual Petri net: strictly local batch ack of drifted `read` arcs; never emits `place.updated`. */
-    'claim.repinned': z.object({
-      ...Task,
-      epoch: Epoch,
-      updates: z.array(RepinUpdate).min(1).max(CLAIM_ARCS_MAX),
-      absorbedWaves: z.array(AbsorbedWave).max(CLAIM_ARCS_MAX).optional(),
-      by: Author,
-    }),
-    /** (server) Contextual Petri net: atomic tier-tagged signal delivered to an active claim `(id, epoch)`. */
-    'claim.signaled': z.object({
-      ...Task,
-      epoch: Epoch,
-      signal: SignalKind,
-      tier: DeliveryTier,
-      waveId: WaveId,
-      hopDepth: z.number().int().nonnegative(),
-      lineage: z.array(PlaceKey).max(WAVE_LINEAGE_MAX).optional(),
-      invalidationReason: z.enum(['inhibited', 'breaking', 'retracted', 'preempted', 'canceled']).optional(),
-      items: z.array(SignalItem).min(1).max(SIGNAL_ITEMS_MAX),
-    }),
-    /** (server) Contextual Petri net: circuit-breaker record when active `steer` fan-out is downgraded to P2 fence-only. */
-    'wave.dampened': z.object({
-      waveId: WaveId,
-      hopDepth: z.number().int().nonnegative(),
-      placeKey: PlaceKey,
-      reason: DampenReason,
-      affectedCount: z.number().int().nonnegative(),
-    }),
     'actor.seen': z.object({
       actor: ActorId,
       kind: SeenActorKind,

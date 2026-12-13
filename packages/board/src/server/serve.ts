@@ -3,26 +3,23 @@ import {
   ACTORS_LIMIT_MAX,
   AckBody,
   AssignTaskBody,
-  AttachTaskArcsBody,
   TaskNeedsBody,
   BlockTaskBody,
   CancelTaskBody,
   ClaimReadyTaskBody,
   ClaimTaskBody,
-  ClearPlaceBody,
+  ReadTaskResourcesBody,
+  ReserveTaskBody,
+  TrackTaskBody,
+  PublishTaskBody,
   CompleteTaskBody,
   CreateTaskBody,
   CreateTasksBody,
   CreatedTasksQuery,
   FailTaskBody,
-  FlushTaskSignalsBody,
-  InhibitPlaceBody,
-  PlacesQuery,
   ReleaseTaskBody,
   RenewTaskBody,
-  RepinTaskArcsBody,
   TasksQuery,
-  UpdatePlaceBody,
   DeleteBody,
   EditBody,
   EventsQuery,
@@ -204,6 +201,14 @@ async function inputOf(name: Method, request: Request, url: URL, params: Record<
     }
     case 'claimReadyTask':
       return ClaimReadyTaskBody.parse(await body())
+    case 'readTaskResources':
+      return { id, ...ReadTaskResourcesBody.parse(await body()) }
+    case 'reserveTask':
+      return { id, ...ReserveTaskBody.parse(await body()) }
+    case 'trackTask':
+      return { id, ...TrackTaskBody.parse(await body()) }
+    case 'publishTask':
+      return { id, ...PublishTaskBody.parse(await body()) }
     case 'claimTask':
       return { id, ...(ClaimTaskBody.parse(await body()) ?? {}) }
     case 'renewTask':
@@ -222,22 +227,6 @@ async function inputOf(name: Method, request: Request, url: URL, params: Record<
       return { id, ...TaskNeedsBody.parse(await body()) }
     case 'cancelTask':
       return { id, ...CancelTaskBody.parse(await body()) }
-    case 'taskArcs':
-      return { id }
-    case 'attachTaskArcs':
-      return { id, ...AttachTaskArcsBody.parse(await body()) }
-    case 'repinTaskArcs':
-      return { id, ...RepinTaskArcsBody.parse(await body()) }
-    case 'flushTaskSignals':
-      return FlushTaskSignalsBody.parse(await body()) ?? {}
-    case 'places':
-      return PlacesQuery.parse(queryObject(url))
-    case 'updatePlace':
-      return UpdatePlaceBody.parse(await body())
-    case 'inhibitPlace':
-      return InhibitPlaceBody.parse(await body())
-    case 'clearPlace':
-      return ClearPlaceBody.parse(await body())
     case 'createGrant':
       return GrantBody.parse(await body())
     case 'createGrants':

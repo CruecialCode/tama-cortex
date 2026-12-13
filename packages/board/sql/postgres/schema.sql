@@ -357,6 +357,14 @@ create table if not exists board_terms (
 --> statement-breakpoint
 create index if not exists board_terms_term on board_terms (term, value, message_id);
 --> statement-breakpoint
+create table if not exists board_resources (
+  channel text not null,
+  name text not null,
+  version bigint not null,
+  digest text not null,
+  primary key (channel, name)
+);
+--> statement-breakpoint
 create table if not exists board_sync_threads (
   thread text primary key,
   data text not null
@@ -385,48 +393,5 @@ create table if not exists board_meta (
   key text primary key,
   value text not null
 );
---> statement-breakpoint
-create table if not exists board_places (
-  place_key text primary key,
-  kind text not null,
-  rev bigint not null default 0,
-  digest text,
-  symbol_digests text,
-  message_id bigint,
-  inhibited boolean not null default false,
-  inhibit_reason text,
-  holder_task_id bigint,
-  holder_epoch integer,
-  last_wave_id text,
-  updated_at bigint not null
-);
---> statement-breakpoint
-create index if not exists board_places_kind on board_places (kind, place_key);
---> statement-breakpoint
-create index if not exists board_places_holder on board_places (holder_task_id, holder_epoch) where holder_task_id is not null;
---> statement-breakpoint
-create index if not exists board_places_inhibited on board_places (place_key) where inhibited = true;
---> statement-breakpoint
-create table if not exists board_claim_arcs (
-  task_id bigint not null,
-  epoch integer not null,
-  place_key text not null,
-  arc_kind text not null,
-  pinned_rev bigint,
-  selectors text,
-  pinned_digests text,
-  on_drift text not null default 'steer',
-  strict_wildcard boolean not null default false,
-  dirty boolean not null default false,
-  signaled_rev bigint,
-  dirty_meta text,
-  primary key (task_id, epoch, place_key, arc_kind)
-);
---> statement-breakpoint
-create index if not exists board_claim_arcs_place on board_claim_arcs (place_key, arc_kind, task_id, epoch);
---> statement-breakpoint
-create index if not exists board_claim_arcs_dirty on board_claim_arcs (task_id, epoch) where dirty = true;
---> statement-breakpoint
-create index if not exists board_claim_arcs_write on board_claim_arcs (arc_kind, place_key) where arc_kind = 'write';
 --> statement-breakpoint
 insert into board_meta (key, value) values ('postgres_schema', '2') on conflict (key) do update set value = greatest(board_meta.value::integer, excluded.value::integer)::text;

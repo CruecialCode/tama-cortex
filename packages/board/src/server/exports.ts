@@ -49,6 +49,7 @@ export {
 } from '../client/client.ts'
 export type { Mentioned, MentionedActor } from '../contract/mentions.ts'
 export { createTasksInChunks, TasksInChunksError, type TaskBatches } from '../client/chunks.ts'
+export type { ReservationSet, ResourceSnapshot } from '../contract/task-resources.ts'
 export type { Attachment } from '../contract/schemas.ts'
 export { block } from '../contract/blocks.ts'
 export type { EventsOptions, EventsState, ExplainPrincipal, TypingList } from '../client/client.ts'

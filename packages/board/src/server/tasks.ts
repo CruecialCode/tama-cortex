@@ -1,43 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { consumer, createServer, type A2Scheduler, type A2Store, type ConsumerContext } from 'experimental-a2/server'
-import {
-  LEASE_DEFAULT_S,
-  type ClaimArcView,
-  type ClaimSignalView,
-  type MessageView,
-  type PlaceUpdateResult,
-  type PlaceView,
-  type ProducePlaceSpec,
-  type TaskClaim,
-} from '../api/routes.ts'
+import { LEASE_DEFAULT_S, type MessageView, type TaskClaim } from '../api/routes.ts'
+import type { ReservationSet } from '../contract/task-resources.ts'
+import { publish, reserve, sameReservation } from './task-resources.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { LEASES_SESSION, leasesContract, type LeaseEvents } from '../contract/contract.ts'
 import type { BoardEvent } from '../contract/events.ts'
 import { foldMessages, type Message, type MessagesState, type Task } from '../contract/folds.ts'
-import {
-  capSymbolDigests,
-  isCommitOnlyPlace,
-  isTier1Semantic,
-  matchReadDrift,
-  MAX_FANOUT_PER_UPDATE,
-  MAX_STEERS_PER_CLAIM,
-  MAX_WAVE_HOPS,
-  mergeAbsorbedWave,
-  nextWaveCausality,
-  placeKindOf,
-  SIGNAL_ITEMS_MAX,
-  STEER_COALESCE_MS,
-  STEER_COOLDOWN_MS,
-  WAVE_LINEAGE_MAX,
-  writeScopesOverlap,
-  type AbsorbedWave,
-  type BudgetExhaustedMode,
-  type ClaimArcSpec,
-  type DampenReason,
-  type PlaceKind,
-  type RepinUpdate,
-  type SignalItem,
-} from '../contract/petri.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
 import { OPEN_TASK_STATES, TASK_BATCH_MAX, TASK_KEY_MAX, TASK_LABEL, TASK_NEEDS_MAX, TASK_NOTE_MAX, TaskHoldKind, type TaskState } from '../contract/schemas.ts'
 import { isOrUnder, isProfileName, leads, nameOrUnder, underPrefix } from '../contract/profiles.ts'
@@ -45,7 +14,7 @@ import { batchPlan, type BatchNeed } from '../contract/task-batch.ts'
 import { authorize, type Access, type Permission } from './access.ts'
 import { badRequest, batchTooLarge, forbidden, HttpError, notFound } from './errors.ts'
 import { indexOf, ref, toMessageFilter, view, whoIs } from './feed.ts'
-import type { ClaimArcRow, MessageFilter, PlaceRow, ThreadSummary } from '../store/types.ts'
+import type { MessageFilter, ThreadSummary } from '../store/types.ts'
 import { appendFrom, authorizeMessage, movedOn, ownedBy, seenFor, untilApplied, type Along, type AlongEach, type Events, type Identity, type WriteContext } from './writes.ts'
 
 /** The shortest and the longest lease this board gives, in seconds. */
@@ -97,49 +66,8 @@ type Root = Message & { task: Task }
 /** What a claim's own writes show: the `epoch` and `token` its claim answered. */
 type Proof = { epoch: number; token: string }
 
-const conflict = (code: string, message: string, details?: Record<string, unknown>) =>
-  new HttpError(409, code, message, details ? { details } : undefined)
+const conflict = (code: string, message: string) => new HttpError(409, code, message)
 const notATask = (id: number) => notFound(`#${id} isn't a task`, 'not_a_task')
-
-const placeView = (row: PlaceRow): PlaceView => ({
-  placeKey: row.placeKey,
-  kind: row.kind,
-  rev: row.rev,
-  digest: row.digest,
-  symbolDigests: row.symbolDigests,
-  messageId: row.messageId === null ? null : ref(row.messageId),
-  inhibited: row.inhibited,
-  inhibitReason: row.inhibitReason,
-  holderTaskId: row.holderTaskId === null ? null : ref(row.holderTaskId),
-  holderEpoch: row.holderEpoch,
-  lastWaveId: row.lastWaveId,
-  updatedAt: new Date(row.updatedAt).toISOString(),
-})
-
-const arcView = (row: ClaimArcRow): ClaimArcView => ({
-  taskId: ref(row.taskId),
-  epoch: row.epoch,
-  placeKey: row.placeKey,
-  arcKind: row.arcKind,
-  pinnedRev: row.pinnedRev,
-  selectors: row.selectors,
-  pinnedDigests: row.pinnedDigests,
-  onDrift: row.onDrift,
-  strictWildcard: row.strictWildcard,
-  dirty: row.dirty,
-  signaledRev: row.signaledRev,
-  dirtyMeta: row.dirtyMeta,
-})
-
-type ProduceSpec = {
-  placeKey: string
-  kind?: PlaceKind | undefined
-  digest?: string | null | undefined
-  symbolDigests?: Record<string, string> | null | undefined
-  changeKind?: 'additive' | 'breaking' | 'retracted' | undefined
-  summary?: string | undefined
-  messageId?: string | null | undefined
-}
 
 /** 128 random bits, base64url: a claim's secret, which the board answers once and keeps only the hash of. */
 const newToken = () => randomBytes(16).toString('base64url')
@@ -338,489 +266,6 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
     if (!live) throw conflict('claim_lost', `this claim on #${root.id} is over: claim it again`)
   }
 
-  /** Refuses a renewal, completion, arc attach, or repin once a P0 cancel/inhibit signal has invalidated the claim. */
-  function checkValid(root: Root) {
-    const inv = root.task.claim?.invalidated
-    if (!inv) return
-    const details: Record<string, unknown> = {
-      reason: inv.reason,
-      placeKey: inv.placeKey,
-      atRev: inv.atRev,
-      ...(inv.messageId !== undefined && inv.messageId !== null ? { messageId: ref(inv.messageId) } : {}),
-    }
-    if (inv.reason === 'inhibited') {
-      throw conflict('inhibited', `claim on #${root.id} was inhibited by ${inv.placeKey}`, details)
-    }
-    throw conflict('claim_invalidated', `claim on #${root.id} was invalidated (${inv.reason}) by ${inv.placeKey}`, details)
-  }
-
-  /** Asserts that the SQL projection tables have not moved past `position` during an atomic read-modify-write. */
-  async function assertAt(position: number) {
-    if ((await writes().reads.tables.position()) !== position) throw movedOn()
-  }
-
-  /**
-   * Validates and normalizes `arcs` for `(taskId, epoch)` at `position`:
-   * - Exclusive `write` arcs reject overlapping live scopes with `409 scope_conflict` naming the holder,
-   *   and auto-expire lapsed holder leases in the same atomic append (zero leaked locks).
-   * - `inhibit` arcs reject already-inhibited places with `409 inhibited`.
-   * - `read` arcs snapshot current `pinnedRev` and `pinnedDigests` when omitted.
-   */
-  async function prepareArcs(
-    taskId: number,
-    specs: readonly ClaimArcSpec[] | undefined,
-    position: number,
-    now: number,
-  ): Promise<{ expiryEvents: Events; normalized: ClaimArcSpec[] }> {
-    if (!specs || specs.length === 0) return { expiryEvents: [], normalized: [] }
-    const ctx = writes()
-    const hasWrite = specs.some((s) => s.arcKind === 'write')
-    const writeArcs = hasWrite ? await ctx.reads.tables.claimArcs({ arcKind: 'write' }) : []
-    const uniqueKeys = [...new Set(specs.map((s) => s.placeKey))]
-    const placeEntries = await Promise.all(uniqueKeys.map(async (key) => [key, await ctx.reads.tables.place(key)] as const))
-    const placesByKey = new Map<string, PlaceRow | null>(placeEntries)
-    await assertAt(position)
-
-    const expiryEvents: Events = []
-    const expiredIds = new Set<number>()
-    if (hasWrite) {
-      const candidateHolderIds = new Set<number>()
-      for (const spec of specs) {
-        if (spec.arcKind !== 'write') continue
-        for (const existing of writeArcs) {
-          if (existing.taskId !== taskId && writeScopesOverlap(spec.placeKey, existing.placeKey)) {
-            candidateHolderIds.add(existing.taskId)
-          }
-        }
-      }
-      if (candidateHolderIds.size > 0) {
-        const holders = await ctx.reads.tables.messagesAt([...candidateHolderIds], position)
-        for (const spec of specs) {
-          if (spec.arcKind !== 'write') continue
-          for (const existing of writeArcs) {
-            if (existing.taskId === taskId || !writeScopesOverlap(spec.placeKey, existing.placeKey)) continue
-            const holder = holders.get(existing.taskId)
-            if (!holder?.task || holder.task.state !== 'claimed' || holder.task.epoch !== existing.epoch) continue
-            if (lapsed(holder.task, now)) {
-              if (!expiredIds.has(holder.id)) {
-                expiredIds.add(holder.id)
-                expiryEvents.push({ type: 'task.expired', payload: { id: holder.id, thread: holder.thread, epoch: holder.task.epoch } })
-              }
-              continue
-            }
-            throw conflict('scope_conflict', `${spec.placeKey} overlaps active write scope ${existing.placeKey} held by #${existing.taskId}`, {
-              holderTaskId: ref(existing.taskId),
-              holderEpoch: existing.epoch,
-              holderActor: holder.task.claim!.actor,
-              scope: existing.placeKey,
-              requestedScope: spec.placeKey,
-              until: holder.task.claim!.until,
-            })
-          }
-        }
-      }
-    }
-
-    const normalized: ClaimArcSpec[] = []
-    for (const spec of specs) {
-      const place = placesByKey.get(spec.placeKey) ?? null
-      if (spec.arcKind === 'inhibit') {
-        if (place?.inhibited) {
-          throw conflict('inhibited', `${spec.placeKey} is already inhibited: ${place.inhibitReason ?? 'inhibited'}`, {
-            placeKey: spec.placeKey,
-            reason: place.inhibitReason,
-            ...(place.messageId !== null ? { messageId: ref(place.messageId) } : {}),
-          })
-        }
-        normalized.push({
-          placeKey: spec.placeKey,
-          arcKind: 'inhibit',
-          onDrift: spec.onDrift ?? 'cancel',
-        })
-        continue
-      }
-      if (spec.arcKind === 'write') {
-        normalized.push({
-          placeKey: spec.placeKey,
-          arcKind: 'write',
-          onDrift: spec.onDrift ?? 'steer',
-        })
-        continue
-      }
-      // `read` arc: snapshot rev and per-symbol digests when omitted.
-      const pinnedRev = spec.pinnedRev ?? (place?.rev ?? 0)
-      let pinnedDigests = spec.pinnedDigests !== undefined ? capSymbolDigests(spec.pinnedDigests) : null
-      if (spec.pinnedDigests === undefined && place?.symbolDigests) {
-        if (spec.selectors && spec.selectors.length > 0) {
-          const picked: Record<string, string> = {}
-          for (const sym of spec.selectors) {
-            if (Object.hasOwn(place.symbolDigests, sym)) picked[sym] = place.symbolDigests[sym]!
-          }
-          pinnedDigests = picked
-        } else {
-          pinnedDigests = { ...place.symbolDigests }
-        }
-      }
-      normalized.push({
-        placeKey: spec.placeKey,
-        arcKind: 'read',
-        pinnedRev,
-        ...(spec.selectors !== undefined ? { selectors: spec.selectors } : {}),
-        ...(pinnedDigests !== null ? { pinnedDigests } : {}),
-        onDrift: spec.onDrift ?? 'steer',
-        ...(spec.strictWildcard !== undefined ? { strictWildcard: spec.strictWildcard } : {}),
-      })
-    }
-
-    return { expiryEvents, normalized }
-  }
-
-  /**
-   * Builds atomic `place.updated`, `wave.dampened`, and immediate `P0` `claim.signaled(cancel)` events
-   * for one or more place mutations inside an `appendFrom` transaction.
-   * P1 steers remain buffered (`dirty = true, pending = true`) on `board_claim_arcs` until the 10s coalesce
-   * window and 45s cooldown elapse, unless dampened to P2 by `cycle_detected`, `max_hops`, or `fanout_cap`.
-   */
-  async function emitPlaceUpdates(
-    identity: Identity,
-    position: number,
-    specs: readonly ProduceSpec[],
-    absorbedWaves: readonly AbsorbedWave[] | undefined,
-    rootWaveId: string,
-    now: number,
-    skipTaskId?: number,
-  ): Promise<{ events: Events; signaled: number; dampened?: DampenReason; lastPlace?: PlaceRow }> {
-    const ctx = writes()
-    const events: Events = []
-    let signaled = 0
-    let lastDampened: DampenReason | undefined
-    let lastPlace: PlaceRow | undefined
-    const placeCache = new Map<string, PlaceRow | null>()
-
-    for (const item of specs) {
-      const resolvedKind = item.kind ?? placeKindOf(item.placeKey)
-      const changeKind = item.changeKind ?? 'additive'
-      const existing = placeCache.has(item.placeKey)
-        ? placeCache.get(item.placeKey)!
-        : await ctx.reads.tables.place(item.placeKey)
-      const nextRev = (existing?.rev ?? 0) + 1
-      const cappedDigests =
-        item.symbolDigests !== undefined ? capSymbolDigests(item.symbolDigests) : (existing?.symbolDigests ?? null)
-      const nextDigest = item.digest !== undefined ? item.digest : (existing?.digest ?? null)
-      let resolvedMessageId: number | null | undefined = undefined
-      if (item.messageId !== undefined) {
-        if (item.messageId === null) resolvedMessageId = null
-        else {
-          const parsedId = indexOf(item.messageId)
-          if (parsedId === null || parsedId === 0) throw badRequest(`messageId: #${item.messageId} isn't a message`)
-          resolvedMessageId = parsedId
-        }
-      }
-      const { waveId, hopDepth, lineage, cycleDetected } = nextWaveCausality(absorbedWaves, item.placeKey, rootWaveId)
-      const summary = item.summary
-
-      events.push({
-        type: 'place.updated',
-        payload: {
-          placeKey: item.placeKey,
-          kind: resolvedKind,
-          rev: nextRev,
-          ...(nextDigest !== null ? { digest: nextDigest } : { digest: null }),
-          ...(cappedDigests !== null ? { symbolDigests: cappedDigests } : { symbolDigests: null }),
-          ...(resolvedMessageId !== undefined ? { messageId: resolvedMessageId } : {}),
-          changeKind,
-          waveId,
-          hopDepth,
-          lineage,
-          ...(summary !== undefined ? { summary } : {}),
-          by: identity.author,
-        },
-      })
-
-      const nextRow: PlaceRow = {
-        placeKey: item.placeKey,
-        kind: resolvedKind,
-        rev: nextRev,
-        digest: nextDigest,
-        symbolDigests: cappedDigests,
-        messageId: resolvedMessageId !== undefined ? resolvedMessageId : (existing?.messageId ?? null),
-        inhibited: existing?.inhibited ?? false,
-        inhibitReason: existing?.inhibitReason ?? null,
-        holderTaskId: existing?.holderTaskId ?? null,
-        holderEpoch: existing?.holderEpoch ?? null,
-        lastWaveId: waveId,
-        updatedAt: now,
-      }
-      placeCache.set(item.placeKey, nextRow)
-      lastPlace = nextRow
-
-      const readArcs = (await ctx.reads.tables.claimArcs({ placeKey: item.placeKey, arcKind: 'read' })).filter(
-        (arc) => arc.taskId !== skipTaskId && arc.onDrift !== 'advisory',
-      )
-      await assertAt(position)
-      if (readArcs.length === 0) continue
-
-      const readerIds = [...new Set(readArcs.map((a) => a.taskId))]
-      const readers = await ctx.reads.tables.messagesAt(readerIds, position)
-      const p0Matches: { root: Root; arc: ClaimArcRow; changedSymbols?: string[] }[] = []
-      const p1Matches: { root: Root; arc: ClaimArcRow; changedSymbols?: string[] }[] = []
-
-      for (const arc of readArcs) {
-        const msg = readers.get(arc.taskId)
-        if (!msg?.task || msg.task.state !== 'claimed' || msg.task.epoch !== arc.epoch || lapsed(msg.task, now)) continue
-        const match = matchReadDrift({
-          selectors: arc.selectors,
-          pinnedRev: arc.pinnedRev ?? 0,
-          pinnedDigests: arc.pinnedDigests,
-          strictWildcard: arc.strictWildcard,
-          oldRev: existing?.rev ?? 0,
-          oldDigest: existing?.digest ?? null,
-          oldSymbolDigests: existing?.symbolDigests ?? null,
-          newRev: nextRev,
-          newDigest: nextDigest,
-          newSymbolDigests: cappedDigests,
-          changeKind,
-        })
-        if (!match.drifted) continue
-        const isP0 =
-          arc.onDrift === 'cancel' ||
-          ((changeKind === 'breaking' || changeKind === 'retracted') && isTier1Semantic(item.placeKey, resolvedKind))
-        const entry = {
-          root: msg as Root,
-          arc,
-          ...(match.changedSymbols ? { changedSymbols: match.changedSymbols } : {}),
-        }
-        if (isP0) p0Matches.push(entry)
-        else p1Matches.push(entry)
-      }
-
-      // P0 cancellations are never dampened, coalesced, or rate-limited.
-      for (const { root, arc, changedSymbols } of p0Matches) {
-        const signalItem: SignalItem = {
-          placeKey: item.placeKey,
-          fromRev: arc.pinnedRev ?? 0,
-          toRev: nextRev,
-          ...(changedSymbols && changedSymbols.length > 0 ? { changedSymbols } : {}),
-          reason: summary ?? `${changeKind} update on ${item.placeKey}`,
-          ...(resolvedMessageId !== undefined ? { messageId: resolvedMessageId } : {}),
-        }
-        events.push({
-          type: 'claim.signaled',
-          payload: {
-            id: root.id,
-            thread: root.thread,
-            epoch: arc.epoch,
-            signal: 'cancel',
-            tier: 'P0',
-            waveId,
-            hopDepth,
-            lineage,
-            invalidationReason: changeKind === 'retracted' ? 'retracted' : 'breaking',
-            items: [signalItem],
-          },
-        })
-        signaled++
-      }
-
-      // P1 deterministic storm circuit breakers: cycle_detected -> max_hops -> fanout_cap.
-      if (p1Matches.length > 0) {
-        const dampenReason: DampenReason | undefined = cycleDetected
-          ? 'cycle_detected'
-          : hopDepth >= MAX_WAVE_HOPS
-            ? 'max_hops'
-            : p1Matches.length > MAX_FANOUT_PER_UPDATE
-              ? 'fanout_cap'
-              : undefined
-        if (dampenReason) {
-          lastDampened = dampenReason
-          events.push({
-            type: 'wave.dampened',
-            payload: {
-              waveId,
-              hopDepth,
-              placeKey: item.placeKey,
-              reason: dampenReason,
-              affectedCount: p1Matches.length,
-            },
-          })
-        }
-      }
-    }
-
-    return {
-      events,
-      signaled,
-      ...(lastDampened ? { dampened: lastDampened } : {}),
-      ...(lastPlace ? { lastPlace } : {}),
-    }
-  }
-
-  /**
-   * Builds coalesced P1 `claim.signaled(steer)` (or budget-exhausted `park` / P2 fence-only) events
-   * for active claims whose dirty P1 arcs have cleared both the 10s coalesce window and 45s cooldown.
-   */
-  async function buildFlushEvents(
-    identity: Identity,
-    targetTaskId: number | undefined,
-    position: number,
-    now: number,
-  ): Promise<{ events: Events; signals: ClaimSignalView[]; delivered: number; parked: number; fenced: number }> {
-    const ctx = writes()
-    const dirtyArcs = await ctx.reads.tables.claimArcs(
-      targetTaskId !== undefined ? { taskId: targetTaskId, arcKind: 'read', dirtyOnly: true } : { arcKind: 'read', dirtyOnly: true },
-    )
-    await assertAt(position)
-
-    const pending = dirtyArcs.filter((arc) => arc.dirtyMeta !== null && arc.dirtyMeta.pending && arc.dirtyMeta.tier === 'P1')
-    if (pending.length === 0) return { events: [], signals: [], delivered: 0, parked: 0, fenced: 0 }
-
-    const groups = new Map<string, { taskId: number; epoch: number; arcs: ClaimArcRow[] }>()
-    for (const arc of pending) {
-      const k = `${arc.taskId}:${arc.epoch}`
-      const g = groups.get(k) ?? { taskId: arc.taskId, epoch: arc.epoch, arcs: [] }
-      g.arcs.push(arc)
-      groups.set(k, g)
-    }
-
-    const roots = await ctx.reads.tables.messagesAt([...new Set([...groups.values()].map((g) => g.taskId))], position)
-    const events: Events = []
-    const signals: ClaimSignalView[] = []
-    let delivered = 0
-    let parked = 0
-    let fencedCount = 0
-
-    for (const group of groups.values()) {
-      const msg = roots.get(group.taskId)
-      if (!msg?.task || msg.task.state !== 'claimed' || msg.task.epoch !== group.epoch || lapsed(msg.task, now)) continue
-      const claim = msg.task.claim!
-      if (claim.invalidated) continue
-
-      const earliestFirstAt = Math.min(...group.arcs.map((a) => Date.parse(a.dirtyMeta!.firstAt)))
-      if (now - earliestFirstAt < STEER_COALESCE_MS) continue
-      if (claim.lastSteerAt && now - Date.parse(claim.lastSteerAt) < STEER_COOLDOWN_MS) continue
-
-      // Deepest absorbed hop wins for batch causality metadata; tie-break by oldest waveId.
-      const metas = group.arcs.map((a) => a.dirtyMeta!)
-      metas.sort((a, b) => (b.hopDepth !== a.hopDepth ? b.hopDepth - a.hopDepth : a.waveId.localeCompare(b.waveId)))
-      const primary = metas[0]!
-      const lineageSeen = new Set<string>()
-      const lineage: string[] = []
-      for (const m of metas) {
-        for (const k of m.lineage ?? []) {
-          if (!lineageSeen.has(k) && lineage.length < WAVE_LINEAGE_MAX) {
-            lineageSeen.add(k)
-            lineage.push(k)
-          }
-        }
-      }
-      const items: SignalItem[] = group.arcs.slice(0, SIGNAL_ITEMS_MAX).map((arc) => {
-        const m = arc.dirtyMeta!
-        return {
-          placeKey: arc.placeKey,
-          fromRev: m.fromRev,
-          toRev: m.toRev,
-          ...(m.changedSymbols && m.changedSymbols.length > 0 ? { changedSymbols: m.changedSymbols } : {}),
-          reason: m.reason,
-          ...(m.messageId !== undefined ? { messageId: m.messageId } : {}),
-        }
-      })
-
-      if ((claim.steersDelivered ?? 0) >= MAX_STEERS_PER_CLAIM) {
-        if (claim.onBudgetExhausted === 'park') {
-          events.push({
-            type: 'claim.signaled',
-            payload: {
-              id: msg.id,
-              thread: msg.thread,
-              epoch: group.epoch,
-              signal: 'park',
-              tier: 'P2',
-              waveId: primary.waveId,
-              hopDepth: primary.hopDepth,
-              ...(lineage.length > 0 ? { lineage } : {}),
-              items,
-            },
-          })
-          events.push({
-            type: 'task.blocked',
-            payload: {
-              id: msg.id,
-              thread: msg.thread,
-              kind: 'budget_exhausted',
-              reason: `steer budget exhausted (${MAX_STEERS_PER_CLAIM}) on ${items.map((i) => i.placeKey).join(', ')}`,
-              by: identity.author,
-            },
-          })
-          signals.push({
-            signal: 'park',
-            tier: 'P2',
-            waveId: primary.waveId,
-            hopDepth: primary.hopDepth,
-            ...(lineage.length > 0 ? { lineage } : {}),
-            items,
-          })
-          parked++
-        } else {
-          // `fence_only`: emit 0 mid-turn P1 pushes; arc remains dirty as a P2 commit-time fence.
-          fencedCount++
-        }
-        continue
-      }
-
-      events.push({
-        type: 'claim.signaled',
-        payload: {
-          id: msg.id,
-          thread: msg.thread,
-          epoch: group.epoch,
-          signal: 'steer',
-          tier: 'P1',
-          waveId: primary.waveId,
-          hopDepth: primary.hopDepth,
-          ...(lineage.length > 0 ? { lineage } : {}),
-          items,
-        },
-      })
-      signals.push({
-        signal: 'steer',
-        tier: 'P1',
-        waveId: primary.waveId,
-        hopDepth: primary.hopDepth,
-        ...(lineage.length > 0 ? { lineage } : {}),
-        items,
-      })
-      delivered++
-    }
-
-    return { events, signals, delivered, parked, fenced: fencedCount }
-  }
-
-  /** Authorizes a global place mutation (`updatePlace`, `inhibitPlace`, `clearPlace`). */
-  async function authorizePlaceWrite(
-    access: Access,
-    input: { channel?: string | undefined; messageId?: string | null | undefined; sync?: boolean | undefined },
-  ): Promise<number | null | undefined> {
-    if (input.sync) {
-      if (input.channel) authorize(access, 'sync', input.channel)
-      else if (!access.everywhere('sync')) throw forbidden("this token can't sync places")
-    }
-    if (input.channel) authorize(access, 'label', input.channel)
-    let resolvedMessageId: number | null | undefined = undefined
-    if (input.messageId !== undefined) {
-      if (input.messageId === null) resolvedMessageId = null
-      else {
-        const id = indexOf(input.messageId)
-        if (id === null || id === 0) throw notFound(`message not found: #${input.messageId}`, 'message_not_found')
-        await authorizeMessage(writes(), access, 'label', id)
-        resolvedMessageId = id
-      }
-    }
-    if (!input.channel && resolvedMessageId === undefined && !input.sync) {
-      if (!access.anywhere('label')) throw forbidden("this token can't update places")
-    }
-    return resolvedMessageId
-  }
-
   /**
    * Whether `identity` is who a task is assigned to: its owner's principal, writing as that actor,
    * or as a profile above it (`claude` takes what's for `claude/812`). Never the principal as
@@ -845,31 +290,14 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
    * A claim of a task as it stands, by `identity`: the events, and what the claim answers. A claim
    * whose lease ran out expires in the same append, so the log says what happened to it.
    */
-  function claiming(
-    root: { id: number; thread: string },
-    task: Pick<Task, 'state' | 'epoch'> | null,
-    identity: Identity,
-    lease: number | undefined,
-    token: string,
-    onBudgetExhausted?: BudgetExhaustedMode,
-  ): { events: Events; claim: TaskClaim } {
+  function claiming(root: { id: number; thread: string }, task: Pick<Task, 'state' | 'epoch'> | null, identity: Identity, lease: number | undefined, token: string, resources?: ReservationSet): { events: Events; claim: TaskClaim } {
     const about = { id: root.id, thread: root.thread }
     const epoch = (task?.epoch ?? 0) + 1
     const until = new Date(Date.now() + leaseOf(lease)).toISOString()
     return {
       events: [
         ...(task?.state === 'claimed' ? [{ type: 'task.expired' as const, payload: { ...about, epoch: task.epoch } }] : []),
-        {
-          type: 'task.claimed',
-          payload: {
-            ...about,
-            epoch,
-            until,
-            token: hashOf(token),
-            by: identity.author,
-            ...(onBudgetExhausted !== undefined ? { onBudgetExhausted } : {}),
-          },
-        },
+        { type: 'task.claimed', payload: { ...about, epoch, until, token: hashOf(token), by: identity.author, ...(resources && { resources }) } },
       ],
       claim: { epoch, token, until },
     }
@@ -1058,15 +486,9 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
       const root = mine ?? pool
       // A caller that stopped waiting takes nothing: a task claimed for no one would sit out its lease.
       if (!root || signal.aborted) return { position, events: [] }
-      const { expiryEvents, normalized } = await prepareArcs(root.id, input.arcs, position, now)
-      const { events, claim } = claiming(root, root.task, identity, input.lease, token, input.onBudgetExhausted)
-      const arcEvents: Events =
-        normalized.length > 0
-          ? [{ type: 'claim.arcs_added', payload: { id: root.id, thread: root.thread, epoch: claim.epoch, arcs: normalized, by: identity.author } }]
-          : []
+      const { events, claim } = claiming(root, root.task, identity, input.lease, token)
       read.taken = { root, claim }
-      const combined = [...expiryEvents, ...events, ...arcEvents]
-      return { position, events: seen ? [seen, ...combined] : combined }
+      return { position, events: seen ? [seen, ...events] : events }
     })
     if (read.taken === null) return null
     const { root, claim } = read.taken
@@ -1089,16 +511,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
      */
     starting(
       identity: Identity,
-      input: {
-        channel: string
-        needs?: string[] | undefined
-        for?: string | null | undefined
-        claim?: boolean | undefined
-        lease?: number | undefined
-        token?: string | undefined
-        arcs?: ClaimArcSpec[] | undefined
-        onBudgetExhausted?: BudgetExhaustedMode | undefined
-      },
+      input: { channel: string; needs?: string[] | undefined; for?: string | null | undefined; claim?: boolean | undefined; lease?: number | undefined; token?: string | undefined },
     ): { along: Along; claimed: (id: number) => Promise<TaskClaim | null> } {
       const { principal, actor, author } = identity
       const assigned = ownActor(principal.id, input.for)
@@ -1111,21 +524,13 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         const waits = needs.ids.length > 0 && !needs.completed
         if (input.claim && waits) throw conflict('task_waiting', `the task would wait for ${needs.ids.map((id) => `#${id}`).join(', ')}: nothing was made`)
         if (input.claim && assigned !== null && assigned !== actor.id) throw conflict('task_assigned', `the task would be assigned to ${assigned}: nothing was made`)
-        const prepared = input.claim && input.arcs?.length ? await prepareArcs(0, input.arcs, position, Date.now()) : null
         return {
           position,
           events: (root) => {
             const about = { id: root.id, thread: root.thread }
             const events: Events = [{ type: 'task.created', payload: { ...about, needs: needs.ids, for: assigned, by: author } }]
             if (needs.ids.length > 0 && !waits) events.push({ type: 'task.ready', payload: { ...about, for: assigned } })
-            if (input.claim) {
-              if (prepared && prepared.expiryEvents.length > 0) events.push(...prepared.expiryEvents)
-              const claimed = claiming(root, null, identity, input.lease, token, input.onBudgetExhausted)
-              events.push(...claimed.events)
-              if (prepared && prepared.normalized.length > 0) {
-                events.push({ type: 'claim.arcs_added', payload: { ...about, epoch: claimed.claim.epoch, arcs: prepared.normalized, by: author } })
-              }
-            }
+            if (input.claim) events.push(...claiming(root, null, identity, input.lease, token).events)
             return events
           },
         }
@@ -1179,19 +584,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
      * Makes the thread rooted at `id` a task, as it is: `label` in its channel, and the caller's
      * principal owns it. A reply names no task, and neither does a root that's gone.
      */
-    async adopt(
-      identity: Identity,
-      id: number,
-      input: {
-        needs?: string[] | undefined
-        for?: string | null | undefined
-        claim?: boolean | undefined
-        lease?: number | undefined
-        token?: string | undefined
-        arcs?: ClaimArcSpec[] | undefined
-        onBudgetExhausted?: BudgetExhaustedMode | undefined
-      },
-    ): Promise<{ task: MessageView; claim?: TaskClaim }> {
+    async adopt(identity: Identity, id: number, input: { needs?: string[] | undefined; for?: string | null | undefined; claim?: boolean | undefined; lease?: number | undefined; token?: string | undefined }): Promise<{ task: MessageView; claim?: TaskClaim }> {
       const { principal, actor, author } = identity
       await authorizeMessage(writes(), principal.access, 'label', id)
       const assigned = ownActor(principal.id, input.for)
@@ -1210,13 +603,8 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         const events: Events = [{ type: 'task.created', payload: { ...about, needs: needs.ids, for: assigned, by: author } }]
         if (needs.ids.length > 0 && !waits) events.push({ type: 'task.ready', payload: { ...about, for: assigned } })
         if (input.claim) {
-          const prepared = input.arcs?.length ? await prepareArcs(id, input.arcs, position, Date.now()) : null
-          if (prepared && prepared.expiryEvents.length > 0) events.push(...prepared.expiryEvents)
-          const claimed = claiming(found, null, identity, input.lease, token, input.onBudgetExhausted)
+          const claimed = claiming(found, null, identity, input.lease, token)
           events.push(...claimed.events)
-          if (prepared && prepared.normalized.length > 0) {
-            events.push({ type: 'claim.arcs_added', payload: { ...about, epoch: claimed.claim.epoch, arcs: prepared.normalized, by: author } })
-          }
           made.claim = claimed.claim
         }
         return events
@@ -1278,17 +666,34 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
       }
     },
 
+    async resources(identity: Identity, id: number, keys: string[]): Promise<Protocol['readTaskResources']['output']> {
+      const { channel } = await taskOf(identity.principal.access, id)
+      const { versions, position } = await writes().reads.tables.resources(channel, keys, false)
+      return {
+        resources: Object.fromEntries(keys.map((key) => [key, versions[key] ?? { version: 0, digest: null }])),
+        cursor: ref(position),
+      }
+    },
+
+    async track(identity: Identity, id: number, proof: Proof, asked: ReservationSet) {
+      await taskOf(identity.principal.access, id)
+      const root = await changeTask(identity, id, async (found, position) => {
+        fenced(found, proof)
+        const claim = found.task.claim!
+        const { resources, expired } = await reserve(writes().reads.tables, found, position, asked, claim.resources)
+        fenced(found, proof)
+        if (sameReservation(claim.resources, resources)) return expired
+        // The same lease and timer still apply. No other task is changed by a worker catching up.
+        return [...expired, { type: 'task.renewed', payload: { id, thread: found.thread, epoch: proof.epoch, until: claim.until, by: identity.author, resources } }]
+      })
+      return { task: await shown(identity, root) }
+    },
+
     /**
      * Claims a task: `label` in its channel, whoever owns it. Of claims that race, one lands. With
      * the token of the claim that holds it now, it answers that claim as it is.
      */
-    async claim(
-      identity: Identity,
-      id: number,
-      lease: number | undefined,
-      sent: string | undefined,
-      options: { arcs?: ClaimArcSpec[] | undefined; onBudgetExhausted?: BudgetExhaustedMode | undefined } = {},
-    ): Promise<Protocol['claimTask']['output']> {
+    async claim(identity: Identity, id: number, lease: number | undefined, sent: string | undefined, asked?: ReservationSet): Promise<Protocol['claimTask']['output']> {
       const { principal } = identity
       const { channel } = await taskOf(principal.access, id)
       authorize(principal.access, 'label', channel)
@@ -1296,22 +701,16 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
       const made: { claim?: TaskClaim } = {}
       const root = await changeTask(identity, id, async (found, position) => {
         const { task } = found
-        const now = Date.now()
-        if (sent !== undefined && task.state === 'claimed' && !lapsed(task, now) && hashes(sent, task.claim!.token)) {
+        if (sent !== undefined && task.state === 'claimed' && !lapsed(task, Date.now()) && hashes(sent, task.claim!.token)) {
+          if (asked && !sameReservation(task.claim!.resources, asked)) throw conflict('reservation_changed', `#${id} already has a different reservation`)
           made.claim = { epoch: task.epoch, token, until: task.claim!.until }
           return []
         }
         claimable(found, identity)
-        const { expiryEvents, normalized } = await prepareArcs(id, options.arcs, position, now)
-        const claimed = claiming(found, found.task, identity, lease, token, options.onBudgetExhausted)
+        const reservation = asked ? await reserve(writes().reads.tables, found, position, asked) : undefined
+        const claimed = claiming(found, found.task, identity, lease, token, reservation?.resources)
         made.claim = claimed.claim
-        return [
-          ...expiryEvents,
-          ...claimed.events,
-          ...(normalized.length > 0
-            ? [{ type: 'claim.arcs_added' as const, payload: { id, thread: found.thread, epoch: claimed.claim.epoch, arcs: normalized, by: identity.author } }]
-            : []),
-        ]
+        return reservation ? [...reservation.expired, ...claimed.events] : claimed.events
       })
       const claim = made.claim!
       await arm(id, claim.epoch, claim.until)
@@ -1331,43 +730,25 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
       }
     },
 
-    /** Extends a claim's lease from now, opportunistically delivering due coalesced P1 steers and reporting dirty count. */
+    /** Extends a claim's lease from now. */
     async renew(identity: Identity, id: number, proof: Proof, lease: number | undefined): Promise<Protocol['renewTask']['output']> {
       await taskOf(identity.principal.access, id)
-      const made: { until: string; signals: ClaimSignalView[]; dirtyCount: number } = { until: '', signals: [], dirtyCount: 0 }
-      const root = await changeTask(identity, id, async (found, position) => {
+      const made = { until: '' }
+      const root = await changeTask(identity, id, (found) => {
         fenced(found, proof)
-        checkValid(found)
-        const now = Date.now()
-        made.until = new Date(now + leaseOf(lease)).toISOString()
-        const flush = await buildFlushEvents(identity, id, position, now)
-        const dirtyArcs = await writes().reads.tables.claimArcs({ taskId: id, epoch: proof.epoch, arcKind: 'read', dirtyOnly: true })
-        await assertAt(position)
-        made.signals = flush.signals
-        made.dirtyCount = dirtyArcs.length
-        return [
-          { type: 'task.renewed', payload: { id, thread: found.thread, epoch: proof.epoch, until: made.until, by: identity.author } },
-          ...flush.events,
-        ]
+        made.until = new Date(Date.now() + leaseOf(lease)).toISOString()
+        return [{ type: 'task.renewed', payload: { id, thread: found.thread, epoch: proof.epoch, until: made.until, by: identity.author } }]
       })
       await arm(id, proof.epoch, made.until)
-      return {
-        task: await shown(identity, root),
-        until: made.until,
-        ...(made.signals.length > 0 ? { signals: made.signals } : {}),
-        ...(made.dirtyCount > 0 ? { dirtyCount: made.dirtyCount } : {}),
-      }
+      return { task: await shown(identity, root), until: made.until }
     },
 
-    /** What ends a claim, by the claim: released, completed, or failed. A completion enforces the commit-time assumption fence, publishes `produces`, and readies dependents. */
+    /** What ends a claim, by the claim: released, completed, or failed. A completion readies the tasks that waited only for it. */
     async settle(
       identity: Identity,
       id: number,
       proof: Proof,
-      how:
-        | { type: 'task.released' }
-        | { type: 'task.completed'; result: string | null; produces?: ProduceSpec[] | undefined }
-        | { type: 'task.failed'; reason: string },
+      how: { type: 'task.released' } | { type: 'task.completed'; result: string | null; publishes?: Record<string, string> } | { type: 'task.failed'; reason: string },
     ): Promise<{ task: MessageView }> {
       await taskOf(identity.principal.access, id)
       const root = await changeTask(identity, id, async (found, position) => {
@@ -1375,39 +756,11 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         const about = { id, thread: found.thread, epoch: proof.epoch, by: identity.author }
         if (how.type === 'task.released') return [{ type: 'task.released', payload: about }]
         if (how.type === 'task.failed') return [{ type: 'task.failed', payload: { ...about, reason: how.reason } }]
-        checkValid(found)
-        const dirtyArcs = await writes().reads.tables.claimArcs({ taskId: id, epoch: proof.epoch, arcKind: 'read', dirtyOnly: true })
-        await assertAt(position)
-        if (dirtyArcs.length > 0) {
-          throw conflict('assumption_stale', `claim on #${id} has ${dirtyArcs.length} drifted read assumption(s): repin before completing`, {
-            dirtyArcs: dirtyArcs.map((arc) => ({
-              placeKey: arc.placeKey,
-              pinnedRev: arc.pinnedRev,
-              toRev: arc.dirtyMeta?.toRev ?? null,
-              ...(arc.dirtyMeta?.changedSymbols ? { changedSymbols: arc.dirtyMeta.changedSymbols } : {}),
-              reason: arc.dirtyMeta?.reason ?? 'drifted',
-              tier: arc.dirtyMeta?.tier ?? 'P2',
-            })),
-          })
-        }
-        const now = Date.now()
-        const produced =
-          how.produces && how.produces.length > 0
-            ? await emitPlaceUpdates(
-                identity,
-                position,
-                how.produces,
-                found.task.claim?.absorbedWaves,
-                `wave:${id}:${proof.epoch}:${position}`,
-                now,
-                id,
-              )
-            : null
-        return [
-          { type: 'task.completed', payload: { ...about, result: how.result } },
-          ...(produced ? produced.events : []),
-          ...(await readied(id, position)),
-        ]
+        const changes = found.task.claim!.resources || how.publishes
+          ? await publish(writes().reads.tables, found, position, how.publishes) : {}
+        const ready = await readied(id, position)
+        fenced(found, proof)
+        return [{ type: 'task.completed', payload: { ...about, result: how.result, ...changes } }, ...ready]
       })
       return { task: await shown(identity, root) }
     },
@@ -1505,282 +858,6 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         return [{ type: 'task.canceled', payload: { id, thread: found.thread, reason, by: identity.author } }]
       })
       return { task: await shown(identity, root) }
-    },
-
-    /** Lists the active claim arcs for task `id`. */
-    async taskArcs(identity: Identity, id: number): Promise<Protocol['taskArcs']['output']> {
-      const root = await taskOf(identity.principal.access, id)
-      if (root.task.state !== 'claimed') return { arcs: [], dirtyCount: 0 }
-      const rows = await writes().reads.tables.claimArcs({ taskId: id, epoch: root.task.epoch })
-      return {
-        arcs: rows.map(arcView),
-        dirtyCount: rows.filter((r) => r.arcKind === 'read' && r.dirty).length,
-      }
-    },
-
-    /** Dynamically attaches `write`, `read`, or `inhibit` arcs to an active claim `(id, epoch)`. */
-    async attachArcs(
-      identity: Identity,
-      id: number,
-      proof: Proof,
-      arcs: readonly ClaimArcSpec[],
-    ): Promise<Protocol['attachTaskArcs']['output']> {
-      await taskOf(identity.principal.access, id)
-      const root = await changeTask(identity, id, async (found, position) => {
-        fenced(found, proof)
-        checkValid(found)
-        const { expiryEvents, normalized } = await prepareArcs(id, arcs, position, Date.now())
-        return [
-          ...expiryEvents,
-          { type: 'claim.arcs_added', payload: { id, thread: found.thread, epoch: proof.epoch, arcs: normalized, by: identity.author } },
-        ]
-      })
-      const rows = await writes().reads.tables.claimArcs({ taskId: id, epoch: proof.epoch })
-      return { task: await shown(identity, root), arcs: rows.map(arcView) }
-    },
-
-    /** Strictly local batch ack of drifted `read` arcs; never emits `place.updated` (0 outbound fan-out). */
-    async repinArcs(
-      identity: Identity,
-      id: number,
-      proof: Proof,
-      updates: readonly RepinUpdate[],
-    ): Promise<Protocol['repinTaskArcs']['output']> {
-      await taskOf(identity.principal.access, id)
-      const root = await changeTask(identity, id, async (found, position) => {
-        fenced(found, proof)
-        checkValid(found)
-        const currentArcs = await writes().reads.tables.claimArcs({ taskId: id, epoch: proof.epoch, arcKind: 'read' })
-        await assertAt(position)
-        const byPlace = new Map(currentArcs.map((a) => [a.placeKey, a]))
-        let absorbed: AbsorbedWave[] = []
-        for (const u of updates) {
-          const arc = byPlace.get(u.placeKey)
-          if (arc?.dirtyMeta) {
-            absorbed = mergeAbsorbedWave(absorbed, {
-              waveId: arc.dirtyMeta.waveId,
-              maxHopDepth: arc.dirtyMeta.hopDepth,
-              lineage: arc.dirtyMeta.lineage && arc.dirtyMeta.lineage.length > 0 ? arc.dirtyMeta.lineage : [arc.placeKey],
-            })
-          }
-        }
-        return [
-          {
-            type: 'claim.repinned',
-            payload: {
-              id,
-              thread: found.thread,
-              epoch: proof.epoch,
-              updates: [...updates],
-              ...(absorbed.length > 0 ? { absorbedWaves: absorbed } : {}),
-              by: identity.author,
-            },
-          },
-        ]
-      })
-      const rows = await writes().reads.tables.claimArcs({ taskId: id, epoch: proof.epoch })
-      return { task: await shown(identity, root), arcs: rows.map(arcView) }
-    },
-
-    /** Flushes due coalesced P1 steer batches respecting coalesce window, cooldown, and steer budget. */
-    async flushSignals(identity: Identity, idRef?: string): Promise<Protocol['flushTaskSignals']['output']> {
-      const ctx = writes()
-      let targetId: number | undefined
-      if (idRef !== undefined) {
-        const parsed = indexOf(idRef)
-        if (parsed === null || parsed === 0) throw notFound(`message not found: #${idRef}`, 'message_not_found')
-        await authorizeMessage(ctx, identity.principal.access, 'label', parsed)
-        targetId = parsed
-      } else if (!identity.principal.access.anywhere('label')) {
-        throw forbidden("this token can't flush task signals")
-      }
-      const seen = seenFor(identity, (await ctx.session.state(actorsReducer)).state)
-      const result = { delivered: 0, parked: 0, fenced: 0 }
-      const rows = await appendFrom(ctx, async () => {
-        result.delivered = 0
-        result.parked = 0
-        result.fenced = 0
-        const position = await ctx.reads.tables.position()
-        const flush = await buildFlushEvents(identity, targetId, position, Date.now())
-        result.delivered = flush.delivered
-        result.parked = flush.parked
-        result.fenced = flush.fenced
-        return { position, events: flush.events.length > 0 && seen ? [seen, ...flush.events] : flush.events }
-      })
-      await untilApplied(ctx, rows)
-      return result
-    },
-
-    /** Lists projected versioned places. Requires full read access so secret-channel places never leak. */
-    async listPlaces(identity: Identity, query: Protocol['places']['input']): Promise<Protocol['places']['output']> {
-      if (!identity.principal.access.readsAll) throw forbidden("this token can't list board places")
-      const ctx = writes()
-      const { places, position } = await ctx.reads.tables.places({
-        ...(query.kind !== undefined ? { kind: query.kind } : {}),
-        ...(query.prefix !== undefined ? { prefix: query.prefix } : {}),
-        ...(query.inhibited !== undefined ? { inhibited: query.inhibited } : {}),
-        ...(query.heldOnly !== undefined ? { heldOnly: query.heldOnly } : {}),
-        ...(query.limit !== undefined && !query.heldOnly ? { limit: query.limit } : {}),
-      })
-      const now = Date.now()
-      const holderIds = [...new Set(places.flatMap((p) => (p.holderTaskId !== null ? [p.holderTaskId] : [])))]
-      const holders = holderIds.length > 0 ? await ctx.reads.messagesAt(holderIds, position) : new Map<number, Message>()
-      const live: PlaceRow[] = []
-      for (const place of places) {
-        if (place.holderTaskId !== null) {
-          const holder = holders.get(place.holderTaskId)
-          const active =
-            holder?.task &&
-            stateNow(holder.task, now) === 'claimed' &&
-            holder.task.epoch === place.holderEpoch
-          if (!active) {
-            if (query.heldOnly) continue
-            live.push({ ...place, holderTaskId: null, holderEpoch: null })
-            continue
-          }
-        }
-        live.push(place)
-      }
-      const limited = query.limit !== undefined ? live.slice(0, query.limit) : live
-      return { places: limited.map(placeView), cursor: ref(position) }
-    },
-
-    /**
-     * Updates a non-commit-only semantic place (or an authorized external sync push).
-     * Rejects mid-turn updates to commit-only code/interface places (`file:`, `scope:`, `iface:`) with `409 commit_only_place`.
-     */
-    async updatePlace(identity: Identity, input: Protocol['updatePlace']['input']): Promise<PlaceUpdateResult> {
-      const ctx = writes()
-      await authorizePlaceWrite(identity.principal.access, input)
-      const resolvedKind = input.kind ?? placeKindOf(input.placeKey)
-      if (isCommitOnlyPlace(input.placeKey, resolvedKind) && !input.sync) {
-        throw conflict(
-          'commit_only_place',
-          `${input.placeKey} (${resolvedKind}) is commit-only: publish it via tasks.complete(produces) or an authorized sync push`,
-          { placeKey: input.placeKey, kind: resolvedKind },
-        )
-      }
-      const seen = seenFor(identity, (await ctx.session.state(actorsReducer)).state)
-      const out: { signaled: number; dampened?: DampenReason; place?: PlaceRow } = { signaled: 0 }
-      const rows = await appendFrom(ctx, async () => {
-        out.signaled = 0
-        delete out.dampened
-        delete out.place
-        const position = await ctx.reads.tables.position()
-        const emitted = await emitPlaceUpdates(
-          identity,
-          position,
-          [input],
-          undefined,
-          `wave:place:${input.placeKey}:${position}`,
-          Date.now(),
-        )
-        out.signaled = emitted.signaled
-        if (emitted.dampened) out.dampened = emitted.dampened
-        if (emitted.lastPlace) out.place = emitted.lastPlace
-        return { position, events: emitted.events.length > 0 && seen ? [seen, ...emitted.events] : emitted.events }
-      })
-      await untilApplied(ctx, rows)
-      const stored = (await ctx.reads.tables.place(input.placeKey)) ?? out.place!
-      return {
-        place: placeView(stored),
-        signaled: out.signaled,
-        ...(out.dampened ? { dampened: out.dampened } : {}),
-      }
-    },
-
-    /** Atomically places an inhibitor token and delivers uncapped P0 `cancel` to every active claim carrying an `inhibit` arc on it. */
-    async inhibitPlace(identity: Identity, input: Protocol['inhibitPlace']['input']): Promise<Protocol['inhibitPlace']['output']> {
-      const ctx = writes()
-      const resolvedMessageId = await authorizePlaceWrite(identity.principal.access, input)
-      const resolvedKind = input.kind ?? placeKindOf(input.placeKey)
-      const seen = seenFor(identity, (await ctx.session.state(actorsReducer)).state)
-      const out = { canceled: 0 }
-      const rows = await appendFrom(ctx, async () => {
-        out.canceled = 0
-        const position = await ctx.reads.tables.position()
-        const now = Date.now()
-        const [existing, inhibitArcs] = await Promise.all([
-          ctx.reads.tables.place(input.placeKey),
-          ctx.reads.tables.claimArcs({ placeKey: input.placeKey, arcKind: 'inhibit' }),
-        ])
-        await assertAt(position)
-        const events: Events = [
-          {
-            type: 'place.inhibited',
-            payload: {
-              placeKey: input.placeKey,
-              kind: resolvedKind,
-              reason: input.reason,
-              ...(resolvedMessageId !== undefined ? { messageId: resolvedMessageId } : {}),
-              by: identity.author,
-            },
-          },
-        ]
-        if (inhibitArcs.length > 0) {
-          const roots = await ctx.reads.tables.messagesAt([...new Set(inhibitArcs.map((a) => a.taskId))], position)
-          const waveId = `wave:inhibit:${input.placeKey}:${position}`
-          const atRev = existing?.rev ?? 0
-          for (const arc of inhibitArcs) {
-            const msg = roots.get(arc.taskId)
-            if (!msg?.task || msg.task.state !== 'claimed' || msg.task.epoch !== arc.epoch || lapsed(msg.task, now)) continue
-            events.push({
-              type: 'claim.signaled',
-              payload: {
-                id: msg.id,
-                thread: msg.thread,
-                epoch: arc.epoch,
-                signal: 'cancel',
-                tier: 'P0',
-                waveId,
-                hopDepth: 0,
-                lineage: [input.placeKey],
-                invalidationReason: 'inhibited',
-                items: [
-                  {
-                    placeKey: input.placeKey,
-                    fromRev: atRev,
-                    toRev: atRev,
-                    reason: input.reason,
-                    ...(resolvedMessageId !== undefined ? { messageId: resolvedMessageId } : {}),
-                  },
-                ],
-              },
-            })
-            out.canceled++
-          }
-        }
-        return { position, events: seen ? [seen, ...events] : events }
-      })
-      await untilApplied(ctx, rows)
-      const stored = (await ctx.reads.tables.place(input.placeKey))!
-      return { place: placeView(stored), canceled: out.canceled }
-    },
-
-    /** Clears an inhibitor token from a place. */
-    async clearPlace(identity: Identity, input: Protocol['clearPlace']['input']): Promise<Protocol['clearPlace']['output']> {
-      const ctx = writes()
-      await authorizePlaceWrite(identity.principal.access, input)
-      const resolvedKind = input.kind ?? placeKindOf(input.placeKey)
-      const seen = seenFor(identity, (await ctx.session.state(actorsReducer)).state)
-      const rows = await appendFrom(ctx, async () => {
-        const position = await ctx.reads.tables.position()
-        const events: Events = [
-          {
-            type: 'place.cleared',
-            payload: {
-              placeKey: input.placeKey,
-              kind: resolvedKind,
-              ...(input.reason !== undefined ? { reason: input.reason } : {}),
-              by: identity.author,
-            },
-          },
-        ]
-        return { position, events: seen ? [seen, ...events] : events }
-      })
-      await untilApplied(ctx, rows)
-      const stored = (await ctx.reads.tables.place(input.placeKey))!
-      return { place: placeView(stored) }
     },
   }
 }

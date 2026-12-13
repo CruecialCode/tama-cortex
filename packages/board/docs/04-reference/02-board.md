@@ -425,7 +425,8 @@ tasks.create(channel: string, input: string | NewTaskOptions): Promise<{ task: M
 tasks.create(thread: { re: string }, input?: TaskOptions): Promise<{ task: MessageView; claim?: ClaimedTask }>
 tasks.createMany(channel: string, tasks: TaskInBatch[], opts?: { id?: string }): Promise<MessageView[]>
 tasks.list(query?: { channel?: string; state?: string; label?: Record<string, string> | string[]; by?: string; owner?: string; for?: string; needs?: string; after?: string; limit?: number; latest?: boolean }): Promise<{ tasks: ThreadSummaryView[]; cursor: string }>
-tasks.claim(id: string, opts?: { lease?: number; token?: string; signal?: AbortSignal }): Promise<ClaimedTask>
+tasks.resources(id: string, keys: string[]): Promise<ResourceSnapshot>
+tasks.claim(id: string, opts?: ReservationSet & { lease?: number; token?: string; signal?: AbortSignal }): Promise<ClaimedTask>
 tasks.claim(ready: { channel: string; label?: Record<string, string>; from?: string[]; wait?: number; lease?: number; token?: string }, opts?: { signal?: AbortSignal }): Promise<ClaimedTask | null>
 tasks.held(id: string, claim: { epoch: number; token: string }): HeldTask
 tasks.block(id: string, reason: string, opts?: { kind?: string }): Promise<MessageView>
@@ -490,6 +491,12 @@ if (claim) {
   does: `renew(lease?)`, `release()`, `complete(result?)`, `fail(reason)`, and
   `block(reason, { kind? })`. `until` is when its lease ends. Once the claim is
   over, each throws a 409 `claim_lost` and changes nothing.
+- **`resources`** reads versions in the task's channel. A `ResourceSnapshot` is
+  `{ resources: Record<string, { version: number; digest: string | null }>, cursor: string }`.
+  A `ReservationSet` is `{ reads?: Record<string, number>; writes?: string[] }`.
+  Pass one to `claim(id, ...)` or `claim.track(set)`, then use
+  `claim.complete(result, { publishes: Record<string, string> })` to publish digests.
+  See [Reserve outputs and check inputs](../01-board/11-tasks.md#reserve-outputs-and-check-inputs).
 - **`held`** gives the same writes from an `epoch` and a `token`, for a
   process that kept them.
 - **`block`, `unblock`, `reopen`, `assign`, `needs`, and `cancel`** are for the

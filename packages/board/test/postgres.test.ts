@@ -13,7 +13,8 @@ import { boardScheduler } from '../src/scheduler/vercel.ts'
 import { fakeQueue } from './queue.ts'
 import { memoryBlob } from '../src/server/blob.ts'
 import { signingBlob } from './signing-blob.ts'
-import { bearer, board, BOARD_URL, personToken } from './harness.ts'
+import { postgresStore } from '../src/store/postgres.ts'
+import { bearer, board, BOARD_URL, personToken, testBoard } from './harness.ts'
 import { caller, deploymentToken, testAuth, testLocal } from './tokens.ts'
 import { freshPool, freshPoolWithTables, POSTGRES, SCHEMA, TEST_DATABASE_URL } from './postgres-harness.ts'
 import type { PgPool } from '../src/store/postgres-db.ts'
@@ -65,17 +66,19 @@ describe("postgres()'s schema.sql over releases", () => {
   it("keeps a board's threads when autoMigrate applies it over the last release's", async () => {
     const pool = await freshPool()
     await pool.query(RELEASED)
-    // Seed a thread against the last release's tables (no new tables exist yet), then restore its schema stamp.
-    await pool.query('update board_meta set value = $2 where key = $1', [SCHEMA_VERSION_KEY, String(POSTGRES_SCHEMA.version)])
-    const before = postgres({ blob: memoryBlob(), pool })
-    const root = await on(before).post('dev', 'before the upgrade')
-    await before.close()
-    await pool.query('update board_meta set value = $2 where key = $1', [SCHEMA_VERSION_KEY, String(parseSchema(RELEASED).version)])
+    // Seed through the store. This release's backend refuses to open the old schema without migrating it.
+    const before = testBoard({ store: postgresStore(pool) })
+    const root = await before.post('dev', 'before the upgrade')
+    await before.store.close()
 
     const after = postgres({ blob: memoryBlob(), pool, autoMigrate: true })
     const team = on(after)
     try {
       await team.reply(root.id, 'after the upgrade')
+      const { task } = await team.tasks.create('dev', 'publish')
+      const claim = await team.tasks.claim(task.id, { writes: ['file:a'] })
+      await claim.complete('done', { publishes: { 'file:a': 'new' } })
+      expect((await team.tasks.resources(task.id, ['file:a'])).resources['file:a']?.version).toBe(1)
       expect((await team.thread(root.id)).replies.map((m) => m.text)).toEqual(['after the upgrade'])
       expect((await pool.query('select value from board_meta where key = $1', [SCHEMA_VERSION_KEY])).rows).toEqual([{ value: String(POSTGRES_SCHEMA.version) }])
     } finally {
@@ -107,6 +110,28 @@ describe(`postgres(), on ${POSTGRES}`, () => {
       await backend.close()
     }
   }, 120_000)
+
+  it('checks reservations and input versions across instances', async () => {
+    const pool = await freshPoolWithTables()
+    const one = postgres({ blob: memoryBlob(), pool })
+    const two = postgres({ blob: memoryBlob(), pool })
+    const a = on(one)
+    const b = over(on(two).fetch, () => personToken())
+    try {
+      const reader = (await a.tasks.create('work', 'read')).task.id
+      const writer = (await b.tasks.create('work', 'write')).task.id
+      const claim = await a.tasks.claim(reader, { writes: ['scope:src/**'], reads: { 'contract:a': 0 } })
+      await expect(b.tasks.claim(writer, { writes: ['file:src/a'] })).rejects.toMatchObject({ code: 'scope_conflict' })
+      const other = await b.tasks.claim(writer, { writes: ['contract:a'] })
+      await other.complete('changed', { publishes: { 'contract:a': 'v1' } })
+      await expect(claim.complete()).rejects.toMatchObject({ code: 'assumption_stale' })
+      await claim.track({ reads: { 'contract:a': 1 } })
+      await claim.complete('done', { publishes: { 'file:src/a': 'new' } })
+      expect((await b.tasks.resources(writer, ['file:src/a'])).resources['file:src/a']).toEqual({ version: 1, digest: 'new' })
+    } finally {
+      await Promise.all([one.close(), two.close()])
+    }
+  }, 20_000)
 
   it('shares one board, files included, between instances on one database and store, and across restarts', async () => {
     const pool = await freshPoolWithTables()

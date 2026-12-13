@@ -67,6 +67,19 @@ afterEach(() => {
 })
 
 describe("vercel()'s tasks", () => {
+  it('refuses resource operations before making an ordinary task request', async () => {
+    const team = handleOn(fakeMessageboard())
+    const { task } = await team.tasks.create('work', 'writer')
+    const before = team.sent.length
+    await expect(team.tasks.claim(task.id, { writes: ['file:a'] })).rejects.toMatchObject({ status: 501, code: 'no_task_resources' })
+    await expect(team.tasks.resources(task.id, ['file:a'])).rejects.toMatchObject({ status: 501 })
+    expect(team.sent).toHaveLength(before)
+    const claim = await team.tasks.claim(task.id)
+    await expect(claim.track({ writes: ['file:a'] })).rejects.toMatchObject({ status: 501 })
+    await expect(claim.complete('done', { publishes: { 'file:a': 'new' } })).rejects.toMatchObject({ status: 501 })
+    await claim.release()
+  })
+
   it("passes the conformance kit's tasks on Vercel's API, as a person and as a deployment", async () => {
     const statuses = async (principal: string) => {
       const handle = handleOn(fakeMessageboard(), principal)

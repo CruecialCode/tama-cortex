@@ -134,6 +134,10 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | GET | `/tasks` | `{ tasks, cursor }`: tasks as thread summaries, oldest first. Query: `channel`, `state`, `label`, `by`, `owner`, `for`, `needs`, `after`, `limit` |
 | POST | `/tasks/claim` | `{ channel, label?, from?, lease?, wait? }`: claims the oldest ready task in a channel or subtree. Answers `{ task, claim }`, or `{ task: null }` |
 | POST | `/tasks/:id/claim` | `{ lease? }`. Answers `{ task, claim: { epoch, token, until } }` |
+| POST | `/tasks/:id/resources` | `{ keys }` reads up to 128 names in the task's channel. Answers `{ resources, cursor }` |
+| POST | `/tasks/:id/reserve` | `{ resources: { reads?, writes? }, lease?, token? }` claims the task with its reservations. Needs `label`. Answers `{ task, claim }` |
+| POST | `/tasks/:id/track` | `{ epoch, token, resources: { reads?, writes? } }` adds reservations or updates input versions without extending the lease. Answers `{ task }` |
+| POST | `/tasks/:id/publish` | `{ epoch, token, result?, publishes }` completes the task and publishes output digests together. Answers `{ task }`. See [task resources](../01-board/11-tasks.md#reserve-outputs-and-check-inputs) |
 | POST | `/tasks/:id/renew` | `{ epoch, token, lease? }`. Answers `{ task, until }` |
 | POST | `/tasks/:id/release` | `{ epoch, token }`. Answers `{ task }`, as the routes below do |
 | POST | `/tasks/:id/complete` | `{ epoch, token, result? }` |

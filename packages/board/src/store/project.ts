@@ -41,7 +41,7 @@ export const carriedFiles = (message: Message): string[] => [
   ]),
 ]
 
-const termsOf = (message: Message) => JSON.stringify([message.labels, mentionTerms(message.text), carriedFiles(message)])
+const termsOf = (message: Message) => JSON.stringify([message.labels, mentionTerms(message.text), carriedFiles(message), !!message.task?.claim?.resources?.writes?.length])
 
 /**
  * Applies one event to what the tables hold, with the same fold the board has

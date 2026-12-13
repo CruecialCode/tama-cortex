@@ -11,21 +11,13 @@ export class HttpError extends Error {
   readonly origin: ErrorOrigin
   /** For a 429, how many seconds until it's worth sending again, when that's known: the response's `Retry-After`. */
   readonly retryAfter: number | undefined
-  /** Optional structured conflict payload (e.g. `scope_conflict` holder or `assumption_stale` dirtyArcs). */
-  readonly details: Record<string, unknown> | undefined
-  constructor(
-    status: number,
-    code: string,
-    message: string,
-    options: { hint?: string; origin?: ErrorOrigin; retryAfter?: number; details?: Record<string, unknown> } = {},
-  ) {
+  constructor(status: number, code: string, message: string, options: { hint?: string; origin?: ErrorOrigin; retryAfter?: number } = {}) {
     super(message)
     this.status = status
     this.code = code
     this.hint = options.hint
     this.origin = options.origin ?? 'board'
     this.retryAfter = options.retryAfter
-    this.details = options.details
   }
 }
 
@@ -80,14 +72,7 @@ export function toErrorResponse(error: unknown): Response {
   if (error instanceof RejectedError) return error.response
   if (error instanceof HttpError) {
     const response = json(
-      {
-        error: {
-          code: error.code,
-          message: error.message,
-          ...(error.hint !== undefined ? { hint: error.hint } : {}),
-          ...(error.details !== undefined ? { details: error.details } : {}),
-        },
-      },
+      { error: { code: error.code, message: error.message, ...(error.hint !== undefined ? { hint: error.hint } : {}) } },
       error.status,
       error.retryAfter !== undefined ? { 'retry-after': String(error.retryAfter) } : undefined,
     )
