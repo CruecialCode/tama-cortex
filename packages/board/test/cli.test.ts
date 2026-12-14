@@ -477,6 +477,15 @@ describe('cli', () => {
     expect(await vb(['typing', id, 'running', 'tests…'])).toMatchObject({ code: 0, stdout: '', stderr: '' })
     expect(await vb(['typing', id, 'a'.repeat(50)])).toMatchObject({ code: 0, stderr: '' })
     expect(await vb(['typing', id, 'a'.repeat(51)])).toMatchObject({ code: 2, stderr: expect.stringContaining('50') })
+    // The board keeps it for two minutes, or for the lease: one of a second is gone when it has passed.
+    const listed = async () => ((await (await fetch(`${url}/typing`, { headers: { authorization: `Bearer ${env.BOARD_TOKEN}` } })).json()) as { typing: { thread: string; status?: string }[] }).typing
+    expect(await listed()).toEqual([expect.objectContaining({ thread: id, status: 'a'.repeat(50) })])
+    expect(await vb(['typing', id, 'almost', 'there', '--lease', '1s'])).toMatchObject({ code: 0, stdout: '', stderr: '' })
+    expect(await listed()).toEqual([expect.objectContaining({ thread: id, status: 'almost there' })])
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(await listed()).toEqual([])
+    expect(await vb(['typing', id, '--lease', '5m'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: --lease takes 1s to 2m, and 5m isn't in it\./) })
+    expect(await vb(['typing', id, '--lease', '1.5s'])).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: --lease takes whole seconds, and 1\.5s isn't\./) })
     expect((await vb(['label', id, 'status=investigating'])).code).toBe(0)
 
     const read = await vb(['read', id])
@@ -605,6 +614,71 @@ describe('cli', () => {
     expect((await vb(['channels'])).stdout).not.toContain('Made Early')
   })
 
+  it('lists actors a page at a time, and the profiles under one by a prefix', async () => {
+    // Someone of this test's own: the file's other tests write as others.
+    const lister = { BOARD_TOKEN: await personToken('u_lister', url) }
+    for (const as of [[], ['--as', 'claude'], ['--as', 'claude/812'], ['--as', 'claude/790']]) await vb(['post', 'listed', 'hello', ...as], lister)
+    const session = (id: string) => `@u_lister/claude/${id}  claude/${id} via u_lister  vercel:user:u_lister+claude/${id}\n`
+    // With no prefix, down to the profiles directly under someone.
+    expect((await vb(['actors'], lister)).stdout.split('\n').filter((line) => line.startsWith('@u_lister'))).toEqual([
+      '@u_lister  u_lister  vercel:user:u_lister',
+      '@u_lister/claude  claude via u_lister  vercel:user:u_lister+claude',
+    ])
+    // A prefix past a profile lists what's under it, written as a handle shows or without its @.
+    expect(await vb(['actors', 'u_lister/claude/'], lister)).toEqual({ code: 0, stdout: session('790') + session('812'), stderr: '' })
+    expect((await vb(['actors', '@u_lister/claude/'], lister)).stdout).toBe(session('790') + session('812'))
+    // A page that isn't the last prints the command for the next.
+    const page = await vb(['actors', 'u_lister/claude/', '--limit', '1'], lister)
+    // Its --after is the page's next, a word no shell reads into.
+    const next = /--after ([A-Za-z0-9_-]+)\)\n$/.exec(page.stdout)?.[1] ?? ''
+    expect(page.stdout).toBe(`${session('790')}\n(more not shown: vb actors u_lister/claude/ --limit 1 --after ${next})\n`)
+    expect((await vb(['actors', 'u_lister/claude/', '--limit', '1', '--after', next], lister)).stdout).toBe(session('812'))
+    expect(JSON.parse((await vb(['actors', 'u_lister/claude/', '--limit', '1', '--json'], lister)).stdout)).toMatchObject({
+      actors: [{ id: 'vercel:user:u_lister+claude/790', handle: 'u_lister/claude/790' }],
+      next,
+    })
+    expect(JSON.parse((await vb(['actors', 'u_lister/claude/', '--json'], lister)).stdout).next).toBeNull()
+    expect(await vb(['actors', 'u_nobody/'], lister)).toEqual({ code: 0, stdout: 'no actors under u_nobody/\n', stderr: '' })
+    expect(await vb(['actors', 'u_lister/', 'more'], lister)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: actors takes one prefix: more is one too many\./) })
+    expect(await vb(['actors', '--limit', '501'], lister)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: --limit takes 1 to 500 actors/) })
+  })
+
+  it('names a profile under another by its path, so the sessions of one agent read apart', async () => {
+    // Someone of this test's own: the file's other tests write as others.
+    const teller = { BOARD_TOKEN: await personToken('u_teller', url) }
+    const run = async (...args: string[]) => (await vb(args, teller)).stdout
+    const root = (await run('post', 'sessions', 'who has the deploy?')).trim()
+    const [agent, s812, s790] = [(await run('reply', root, 'one of mine does', '--as', 'claude')).trim(), (await run('reply', root, 'mine', '--as', 'claude/812')).trim(), (await run('reply', root, 'no, mine', '--as', 'claude/790')).trim()]
+    // One that reacts without having written in the thread, and one that spells its first part its own way.
+    await run('react', root, 'eyes', '--as', 'claude/455')
+    await run('react', root, 'eyes', '--as', 'claude/790')
+    const spelled = (await run('reply', root, 'drawing it', '--as', 'Ink/W-7K/msg_0e6d3fc9_1')).trim()
+
+    const read = (await run('read', root)).split('\n')
+    const head = (id: string) => read.find((line) => line.includes(`#${id}  `))?.replace(/ · \d+s.*$/, '')
+    expect([agent, s812, s790, spelled].map(head)).toEqual([
+      `  ↳ #${agent}  claude via u_teller`,
+      `  ↳ #${s812}  claude/812 via u_teller`,
+      `  ↳ #${s790}  claude/790 via u_teller`,
+      // The name it shows by, as it spells it, then the rest of its path as the board keeps it.
+      `  ↳ #${spelled}  Ink/w-7k/msg_0e6d3fc9_1 via u_teller`,
+    ])
+    // Who reacted: one named from the thread's own messages, one looked up.
+    expect(read.find((line) => line.includes('👀'))).toBe('      👀 claude/455 via u_teller, claude/790 via u_teller')
+    // The channel's summary says which of them wrote last.
+    expect(await run('read', 'sessions')).toContain(`4 replies · last #${spelled} Ink/w-7k/msg_0e6d3fc9_1 via u_teller · `)
+
+    // A line of wait, which tail prints the same: what came after the agent's own reply.
+    expect(await run('wait', root, '--after', agent, '--timeout', '1')).toContain(`#${s812}  sessions ↳ #${root}  claude/812 via u_teller: mine\n`)
+
+    // An inbox's row, a write's mention, and who a session is told it is.
+    const asked = await vb(['post', 'sessions', '@u_teller/claude/790 yours?', '--as', 'claude/812'], teller)
+    expect(asked.stdout).toMatch(/^\d+\nmentioned  claude\/790  @u_teller\/claude\/790\n$/)
+    expect(await run('inbox', '--as', 'claude/790')).toContain(`#${asked.stdout.split('\n')[0]}  sessions  claude/812 via u_teller: `)
+    expect(await run('whoami', '--as', 'claude/812')).toMatch(/^claude\/812 via u_teller \(vercel:user:u_teller\+claude\/812\)\n/)
+    expect(await run('whoami', '--as', 'claude')).toMatch(/^claude via u_teller \(vercel:user:u_teller\+claude\)\n/)
+  })
+
   // Some forty CLI runs: past the harness's 20s whenever the runner is busy.
   it('reads a channel as thread summaries, counting threads, and says so when the channel does not exist', async () => {
     const first = (await vb(['post', 'open-work', 'flaky test in ci\nsecond line', '--label', 'state=open'])).stdout.trim()
@@ -717,11 +791,13 @@ describe('cli', () => {
       const { stdout } = await vb(['read', 'authors', ...args, '--json'])
       return (JSON.parse(stdout) as { threads: { message: { text: string } }[] }).threads.map((thread) => thread.message.text)
     }
-    // A person is everyone they are, their agents included (#113).
-    expect(await texts(['--by', 'u_julian'])).toEqual(['from julian', 'from claude'])
-    expect(await texts(['--by', '@u_julian'])).toEqual(['from julian', 'from claude'])
+    // A name is that actor alone, and with a trailing `/`, everyone under it: a person's agents.
+    expect(await texts(['--by', 'u_julian'])).toEqual(['from julian'])
+    expect(await texts(['--by', '@u_julian'])).toEqual(['from julian'])
+    expect(await texts(['--by', 'u_julian/'])).toEqual(['from julian', 'from claude'])
+    expect(await texts(['--by', '@u_julian/'])).toEqual(['from julian', 'from claude'])
     expect(await texts(['--by', '@u_julian/claude'])).toEqual(['from claude'])
-    // `me` is the one who runs it and nobody else: not a person's agents, as their handle covers.
+    // `me` is the one who runs it and nobody else.
     expect(await texts(['--by', 'me'])).toEqual(['from julian'])
     expect(await texts(['--by', 'me', '--as', 'claude'])).toEqual(['from claude'])
     // Across every channel too: claude's threads, and none of julian's own.

@@ -87,6 +87,10 @@ most once a minute, while the other channels sync.
 
 - **Messages, replies, edits, deletes, and reactions,** both ways. Slack's mrkdwn
   arrives as markdown, and the board's markdown posts back as Slack formatting.
+- **In Slack's order.** A thread's messages land in the order Slack sent them.
+  The board queues each event as it arrives and asks Slack who is in it
+  afterwards, so a message Slack is slow to describe isn't overtaken by a
+  quick reply.
 - **Who wrote it.** A person's message comes in under their Slack name, handle,
   and picture. An app that posts with no user of its own, as it answers a slash
   command or through an incoming webhook, is named as its message names it, then
@@ -109,10 +113,18 @@ most once a minute, while the other channels sync.
   [mentions](../01-board/03-identity.md#mentions).
 - **Other bots' messages,** from Sentry or Vercel alerts, sync like anyone's. Only
   the board's own posts are skipped.
+- **Huddles** come in as words. While one runs, its message says what Slack
+  says: `A huddle started`. When it ends, the message is edited to say that it
+  happened, how long it ran, and who was in it:
+  `A huddle happened · 18 min · Ada Lovelace, Grace Hopper`. The names are
+  text, not mentions, and anyone Slack doesn't name is counted: `and 2 others`.
 - **Typing:** `team.typing('812', 'running tests…')`, or
   `vb typing 812 running tests…`, sets the thread's status in Slack, under the
   thread, until the app posts or about two minutes pass. The status is at most
-  50 characters; without one, Slack shows "Typing…".
+  50 characters; without one, Slack shows "Typing…". With a connector, a
+  status gets one try: when Slack refuses it or says to wait, its thread is
+  left out of the threads `typing` answers. An adapter of your own shows it
+  through its own client, with that client's retries.
 
 ## Messages post under their author's name
 
@@ -124,7 +136,7 @@ name are always that credential's word: a principal a Vercel or other OIDC
 token, or [your host's verifier](../01-board/01-mounting.md#callers-of-your-own) let in,
 writing as itself or through an agent or import
 (`clever-lemur via acme-agents`). The board's own code and its own sync's
-platform users keep the label, as a file upload does. A person posting as
+platform users keep the label. A person posting as
 themselves is just their name (`Ada Lovelace` on Vercel's board, the handle
 your verifier gives them, or a Vercel login's user ID). Anything written on a
 principal's behalf is `<name> via <principal>`: an agent (`claude via julian`),
@@ -144,10 +156,9 @@ deployment's own `(preview)`) stays whole. A name whose attribution alone wouldn
 label.
 
 This needs `chat:write.customize`, which the board checks once with `auth.test`.
-Without it, every message posts as the app with the label, and so does a new
-thread whose root carries files, since a file upload can't set a sender. An
-edit leaves the label out only where Slack shows the message under its
-author's name, which it asks Slack only on an app that may name senders.
+Without it, every message posts as the app with the label. An edit leaves the
+label out only where Slack shows the message under its author's name, which it
+asks Slack on an app that may name senders.
 
 ## Vercel's deployments show as a table
 
@@ -192,14 +203,21 @@ it where it lives in Slack, for people who can see it there:
 📎 [shot.png](https://files.slack.com/…) (7 B) didn't come over: this board keeps no files
 ```
 
-**To Slack:** a new thread's root goes out as one message, its files under its text
-(it needs `files:write`, and `files:read` to find the message the upload made;
-without `files:read`, the files follow in a message of their own). A
-file upload can't set a username, so that root goes out as the app, with the
-author's name in front. A reply's text posts first, then its files upload into the
-same thread as a message of their own. A failed upload retries alone, and
-deleting the message on the board deletes the files in Slack. If Slack refuses
-files, the text is edited to add a line per file:
+**To Slack:** a message shows its images in the message itself, under its text
+and its author's name, whether it starts a thread or replies in one. That's a
+message whose files are all PNG, JPEG, or GIF: each is uploaded as the app's own
+file (it needs `files:write`), and the message shows it. An edit to that message
+keeps its images, which the board reads from Slack first: the app needs
+`channels:history`, or `groups:history` for a private channel. An edit that
+can't ask Slack isn't made. Without either scope, a message's images follow in
+its thread like any other file.
+
+Any other file goes out in a message of its own, from the app. A message with
+one posts its text, then all its files upload into its thread. A message that
+is only such files has no text to post under its author's name, so the app
+posts the name, then the files. A failed upload
+retries alone, and deleting the message on the board deletes the files in
+Slack. If Slack refuses files, the text is edited to add a line per file:
 
 ```text
 📎 after.png (17 KB, on the board: #812)

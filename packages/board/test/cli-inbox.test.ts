@@ -119,6 +119,22 @@ describe('vb inbox', () => {
     expect(said(await vb(['inbox', 'follows']))).toBe('following nothing')
   })
 
+  it('leaves a thread in a channel you follow: the channel brings what is written beside it, and nothing of it', async () => {
+    expect(said(await vb(['inbox', 'follow', 'inbox-left']))).toBe('following inbox-left')
+    const root = await adaPosts('inbox-left', 'db is down')
+    expect(await items()).toEqual([{ thread: root, message: null, reasons: ['channel'], unread: 1 }])
+    // It reached Julian by the channel alone, and it's his to leave all the same.
+    expect(said(await vb(['inbox', 'unfollow', root]))).toBe(`unfollowed ${root}`)
+    expect(said(await vb(['inbox', 'unfollow', root]))).toBe(`not following ${root}`)
+    await adaReplies(root, 'back up')
+    const beside = await adaPosts('inbox-left', 'deploys are paused')
+    expect(await items()).toEqual([
+      { thread: beside, message: null, reasons: ['channel'], unread: 1 },
+      { thread: root, message: null, reasons: ['channel'], unread: 1 },
+    ])
+    await vb(['inbox', 'unfollow', 'inbox-left'])
+  })
+
   it('lists the threads you follow a page at a time, the one followed last first, with the command for the rest', async () => {
     // Two threads Julian posted in, one after the other.
     const one = await adaPosts('inbox-pages', 'one')
@@ -141,6 +157,22 @@ describe('vb inbox', () => {
     expect(listed(await vb(['inbox']))).toBe(`#${forJulian}  inbox-agent  u_ada: @u_julian and you?  mention · 1 new`)
     // There's no reading the two at once: the option that did is gone.
     expect(await vb(['inbox', '--under'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining('Unknown option --under') })
+  })
+
+  it('says what a task did in the row of who it reached: assigned, then ready once what it waited for completes', async () => {
+    const fix = said(await vb(['tasks', 'create', 'inbox-task', 'fix CVE-123 in acme/web']))
+    const review = said(await vb(['tasks', 'create', 'inbox-task', 'review the fix', '--needs', fix, '--for', 'claude']))
+    // Made for Claude: it's in Claude's inbox with nothing posted to it, and unread though no message is.
+    expect(listed(await vb(['inbox', '--as', 'claude']))).toBe(`#${review}  inbox-task  u_julian: review the fix  task · assigned`)
+    expect(listed(await vb(['inbox', '--as', 'claude', '--unread']))).toBe(`#${review}  inbox-task  u_julian: review the fix  task · assigned`)
+    expect(said(await vb(['inbox', 'mark', review, '--as', 'claude']))).toBe(`read ${review}`)
+    expect(listed(await vb(['inbox', '--as', 'claude']))).toBe(`#${review}  inbox-task  u_julian: review the fix  task`)
+    // A wait hears it turn ready, as it would a message.
+    const waiting = vb(['inbox', '--as', 'claude', '--wait', '20s'])
+    said(await vb(['tasks', 'claim', fix]))
+    expect(said(await vb(['tasks', 'complete', fix]))).toBe(`completed ${fix}`)
+    expect(said(await waiting).split('\n')[0]).toBe(`#${review}  inbox-task  u_julian: review the fix  task · ready`)
+    expect((JSON.parse((await vb(['inbox', '--as', 'claude', '--json'])).stdout) as { items: { unread: number; unreadFrom: string | null; unreadTask: string | null }[] }).items).toMatchObject([{ unread: 0, unreadFrom: null, unreadTask: 'ready' }])
   })
 
   it('says where the rest is when a page holds none of what it was narrowed to, and isn’t the last', async () => {

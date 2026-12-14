@@ -85,8 +85,11 @@ export type ProviderOptions = {
   canStartThreads?: boolean
   singleReaction?: boolean
   uploadsFiles?: boolean
-  /** Whether a new thread's root can carry its files in the same message as its text. */
-  startsThreadsWithFiles?: boolean
+  /**
+   * Whether a message can carry its files in the message itself: `post` is handed them with its
+   * text, and a delivery that names no files has them follow in the thread.
+   */
+  postsWithFiles?: boolean
 }
 
 export const ReceivedEvent = z.object({ event: ExternalEvent, raw: z.unknown(), dedupe: z.string().min(1) })
@@ -102,7 +105,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   readonly canStartThreads: boolean
   readonly singleReaction: boolean
   readonly uploadsFiles: boolean
-  readonly startsThreadsWithFiles: boolean
+  readonly postsWithFiles: boolean
   /** Which person on the board one of its users is, when this sync says: `ProviderOptions.person`. */
   readonly person: PersonOf | null
   // A method's parameter is checked both ways, so a SlackProvider is still a SyncProvider.
@@ -119,7 +122,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
     this.canStartThreads = options.canStartThreads ?? false
     this.singleReaction = options.singleReaction ?? false
     this.uploadsFiles = options.uploadsFiles ?? false
-    this.startsThreadsWithFiles = this.uploadsFiles && (options.startsThreadsWithFiles ?? false)
+    this.postsWithFiles = this.uploadsFiles && (options.postsWithFiles ?? false)
     this.person = options.person ?? null
   }
 
@@ -146,6 +149,16 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
    */
   mentionById(_id: string): string | null { return null }
   async fetchRoot(_thread: string): Promise<SyncRoot | null> { return null }
+  /**
+   * An event with what only the platform can say of it: who its author and the users it mentions
+   * are, by name and picture. The board asks when it imports the event, in its thread's turn, and
+   * never while the webhook that brought it waits. A webhook queues what the platform sent and
+   * asks it nothing, so a thread's events queue in the order they came, however long the platform
+   * takes over one of them. `raw` is what the webhook queued with the event, the platform's own
+   * payload: what to ask about comes from there, never from what a message's text says. Without
+   * it, an event is what its webhook made of it.
+   */
+  async complete(event: ExternalEvent, _raw?: unknown): Promise<ExternalEvent> { return event }
   /**
    * A file's bytes, for the board to keep: fetched from the platform, or made from `raw`, the
    * event that named the file as the inbox kept it, where the event itself is the file. Null for

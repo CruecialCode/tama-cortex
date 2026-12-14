@@ -6,13 +6,13 @@ import { envelope, eventSchema } from './events.ts'
 import { opensBlock, UnreadableError, type ResolvedTarget, type ProviderPost, type ProviderDelivery, type ProviderFile, type ProviderSender, type SyncContext, type ReceivedEvent, type FetchedLink, type PersonOf } from './provider.ts'
 import type { SourceJoin, SourceMessage, SourceRead } from '../api/routes.ts'
 import { stringifyMarkdown } from 'chat'
-import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalLink, type ExternalSnapshot } from '../contract/external.ts'
+import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalLink, type ExternalSnapshot } from '../contract/external.ts'
 import { extractMentions } from '../contract/mentions.ts'
 import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
 import { createSlackAdapter } from '@chat-adapter/slack'
 import { connectSlackAdapter } from '@vercel/connect/chat'
 import type { SyncFn } from './fn.ts'
-import { deploymentsLayout, type SlackBlock, type SlackText } from './slack-deployments.ts'
+import { deploymentsLayout, MARKDOWN_MAX, TEXT_MAX, type SlackBlock, type SlackText } from './slack-deployments.ts'
 import type { VercelDeployment } from '../contract/bots.ts'
 
 type SlackChannel = { id?: string; name?: string; is_member?: boolean; is_private?: boolean; is_im?: boolean; is_mpim?: boolean; is_ext_shared?: boolean }
@@ -38,10 +38,8 @@ export type SlackClient = {
   bots?: { info(args: { bot: string }): Promise<{ bot?: SlackBot }> }
   files?: {
     delete(args: { file: string }): Promise<unknown>
-    /** Uploads files and shares them in one message, with `initial_comment` as its text; needs `files:write`. */
-    uploadV2?(args: { channel_id: string; initial_comment: string; file_uploads: { file: Buffer; filename: string }[] }): Promise<{ files?: { files?: { id?: string }[] }[] }>
-    /** Where a file was shared (`shares`), to find the message an upload made; needs `files:read`. */
-    info?(args: { file: string }): Promise<{ file?: { shares?: Partial<Record<'public' | 'private', Record<string, { ts?: string }[]>>> } }>
+    /** Uploads files and shares them nowhere: each is the app's own until a message shows it; needs `files:write`. */
+    uploadV2?(args: { file_uploads: { file: Buffer; filename: string }[] }): Promise<{ files?: { files?: { id?: string }[] }[] }>
   }
   /** Posts an agent's message under its own name; needs `chat:write.customize` for `username` and `icon_url`. */
   chat?: {
@@ -51,6 +49,8 @@ export type SlackClient = {
     /** A message's link, with the workspace's own host and a reply's `thread_ts`. */
     getPermalink?(args: { channel: string; message_ts: string }): Promise<{ permalink?: string }>
   }
+  /** A thread's status, under it: how Slack shows that a reply is being written. */
+  assistant?: { threads: { setStatus(args: { channel_id: string; thread_ts: string; status: string; loading_messages: string[] }): Promise<unknown> } }
   /** Says which scopes the app has (`response_metadata.scopes`, from Slack's `x-oauth-scopes`). */
   /** Also whose a token is (`user_id`), for a person's own. */
   auth?: { test(args?: Record<string, unknown>): Promise<{ user_id?: string; user?: string; team_id?: string; response_metadata?: { scopes?: string[] } }> }
@@ -80,8 +80,12 @@ type SlackInternals = Omit<Adapter, 'decodeThreadId'> & {
   resolveMessageMentions?(message: { markdown: string }, threadId: string): Promise<{ markdown: string }>
   /** What the adapter writes in place of each user and channel a message it reads mentions: a user's is their ID here, see `literalMentions`. */
   lookupMentionNames?(users: Set<string>, channels: Set<string>): Promise<{ users: Map<string, string>; channels: Map<string, string> }>
-  /** A Slack user as the adapter knows them, which it asks Slack for once and keeps: how it names a message's author too. */
+  /** A Slack user as the adapter knows them, which it asks Slack for and keeps: how it names a message's author as it reads one. */
   lookupUser?(user: string): Promise<{ displayName?: string; realName?: string; isBot?: boolean } | null>
+  /** A channel's name, which the adapter asks Slack for and keeps: what it writes for one a message mentions by ID alone. */
+  lookupChannel?(channel: string): Promise<string>
+  /** What Slack unfurled of a message's links, which the adapter waits up to two seconds for as it reads one. */
+  enrichLinks?(links: unknown[], channel?: string, message?: string): Promise<unknown[]>
 }
 
 /**
@@ -97,6 +101,8 @@ const SLACK_MENTION = /<@([A-Z0-9_]+)(?:\|[^<>]*)?>/g
  * (`B…`, the author of an app's messages) isn't one, and Slack shows `<@B0456>` as it's written.
  */
 const SLACK_USER_ID = /^[UW][A-Z0-9_]+$/
+/** A Slack app's bot ID (`B…`), which names the author of a message an app posts with no user of its own. */
+const SLACK_BOT_ID = /^B[A-Z0-9_]+$/
 /**
  * A Slack user as Slack mentions them, from their ID alone. Only a user's ID: anything else between
  * `<@` and `>` could close the mention and open Slack's own markup (`<!channel>`), and a bot's ID
@@ -108,6 +114,14 @@ function slackMention(id: string): string | null {
 }
 /** What the adapter read of a Slack message, each user it mentions as board writes a mention: `@[slack:user:U0456]`. */
 const mentionsById = (text: string): string => text.replace(MENTIONED, '@[slack:user:$1]')
+/**
+ * How a channel a Slack message mentions by ID alone (`<#C0123>`) stands in what a webhook made of
+ * it, until the import asks Slack its name: its ID between two more private use characters.
+ */
+const CHANNEL_MENTIONED = /\uF8F2([A-Z0-9_]+)\uF8F3/g
+const channelMentionedAs = (channel: string) => `\uF8F2${channel}\uF8F3`
+/** How long what Slack said of a user is kept, as the adapter keeps its own record of one: 8 days. */
+const USER_FRESH_MS = 8 * 24 * 60 * 60 * 1000
 
 /** Each `@` the adapter reads as a mention: one that opens a word, and isn't Slack's own `<@U0456>` or inside a word, as an email's is. */
 const BARE_MENTION = /(?<![<A-Za-z0-9_])@(?=[A-Za-z0-9_])/g
@@ -132,6 +146,29 @@ function withoutBareMentions<M>(message: M): { given: M; back: (text: string) =>
   if (text === null || stand === null) return asIs
   const hidden = text.replace(BARE_MENTION, stand)
   return { given: (field ? { ...fields, [field]: hidden } : hidden) as M, back: (made) => made.replaceAll(stand, '@') }
+}
+
+const receivers = new WeakMap<object, Set<() => boolean>>()
+/**
+ * Has the adapter ask Slack nothing while it reads a webhook's event, for each provider it serves
+ * (`receiving` says when one of theirs is being handled). A thread's events import in the order
+ * their webhooks queued them, and the adapter reads an event before board sees it: who wrote it
+ * and the name of a channel it mentions are each a call to Slack, and a link Slack hasn't unfurled
+ * is a two-second wait. A message that took any of them would queue behind a quick reply sent
+ * after it. So while a webhook is handled a user is their ID, a channel is a mark `complete`
+ * reads back, and links are as the event has them: board reads a message's links from the event
+ * itself. Anywhere else the adapter asks as it always did.
+ */
+function askNothingWhileReceiving(adapter: SlackInternals, receiving: () => boolean): void {
+  const known = receivers.get(adapter)
+  if (known) return void known.add(receiving)
+  const all = new Set([receiving])
+  receivers.set(adapter, all)
+  const now = () => [...all].some((handling) => handling())
+  const { lookupUser, lookupChannel, enrichLinks } = adapter
+  if (lookupUser) adapter.lookupUser = async (user) => (now() ? null : lookupUser.call(adapter, user))
+  if (lookupChannel) adapter.lookupChannel = async (channel) => (now() ? channelMentionedAs(channel) : lookupChannel.call(adapter, channel))
+  if (enrichLinks) adapter.enrichLinks = async (links, channel, message) => (now() ? links : enrichLinks.call(adapter, links, channel, message))
 }
 
 const literal = new WeakSet<object>()
@@ -209,6 +246,44 @@ const textOf = (adapter: SlackInternals): SlackText => ({
 /** Slack's answers that mean "not this layout", before anything is sent or changed: the message goes out as markdown instead. */
 const LAYOUT_REFUSED = new Set(['invalid_blocks', 'invalid_blocks_format', 'msg_blocks_too_long', 'block_mismatch'])
 const layoutRefused = (error: unknown) => LAYOUT_REFUSED.has((error as { data?: { error?: string } } | null)?.data?.error ?? '')
+
+/** The files Slack shows in a message's own layout, from an upload of the app's: the types an image block takes. */
+const LAYOUT_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif'])
+/** The most characters Slack takes of an image's alt text. */
+const ALT_TEXT_MAX = 2000
+/**
+ * How long to wait before asking Slack again for a layout it refused. Slack refuses an image whose
+ * upload it hasn't finished with, so a layout sent right behind its upload gets a few more tries.
+ */
+const LAYOUT_WAITS_MS = [250, 750, 1500]
+
+/** An image in a message's layout: a file the app uploaded, by Slack's ID for it. */
+const imageBlock = (id: string, name: string): SlackBlock => ({ type: 'image', slack_file: { id }, alt_text: (name || 'image').slice(0, ALT_TEXT_MAX) })
+
+/**
+ * A message that shows images in its own layout: its text as markdown, then `images`, one block
+ * each. `text` says it in plain words, which is what a notification shows: the text, or for a
+ * message of images alone, their names. Null when the text is more than Slack takes in a layout.
+ */
+export function imagesLayout(markdown: string, images: { id: string; name: string }[], as: SlackText = {}): { text: string; blocks: SlackBlock[] } | null {
+  const prose = markdown.trim()
+  const shown = prose ? (as.markdown?.(prose) ?? prose) : ''
+  if (shown.length > MARKDOWN_MAX) return null
+  const said = Array.from(prose ? (as.mrkdwn?.(prose) ?? prose) : images.map((image) => image.name).join(', '))
+  return {
+    text: said.length > TEXT_MAX ? `${said.slice(0, TEXT_MAX - 1).join('')}…` : said.join(''),
+    blocks: [...(shown ? [{ type: 'markdown', text: shown }] : []), ...images.map((image) => imageBlock(image.id, image.name))],
+  }
+}
+
+/** The images a message Slack has shows in its layout, as `imagesLayout` takes them. Slack answers a file's ID with more after a dot. */
+function imagesIn(message: SlackMessage | undefined): { id: string; name: string }[] {
+  return (message?.blocks ?? []).flatMap((block) => {
+    const file = (block as { slack_file?: { id?: unknown } }).slack_file
+    const id = block.type === 'image' && typeof file?.id === 'string' ? file.id.split('.')[0] : ''
+    return id ? [{ id, name: typeof block.alt_text === 'string' ? block.alt_text : '' }] : []
+  })
+}
 
 /** The `**name**: ` a message's text opens with (on a line of its own before a block), taken out when Slack shows the name as the sender. */
 export function withoutLabel(markdown: string, name: string): string {
@@ -299,9 +374,14 @@ type SlackUser = {
 type SlackFile = { name?: string; title?: string; permalink?: string; mimetype?: string; size?: number; url_private?: string }
 /** A bot as Slack describes it: in `bots.info`, and in a message's `bot_profile`. */
 type SlackBot = { name?: string; icons?: { image_72?: string; image_48?: string } }
+/** A huddle, as Slack keeps it on the message it posts for one. */
+type SlackRoom = { has_ended?: boolean; date_start?: number; date_end?: number; participant_history?: string[] }
 type SlackMessage = {
   ts?: string
   text?: string
+  subtype?: string
+  /** The huddle a `huddle_thread` message stands for. */
+  room?: SlackRoom
   /** The workspace it was posted in. */
   team?: string
   user?: string
@@ -311,6 +391,8 @@ type SlackMessage = {
   /** The picture a message was posted under, where it names one. */
   icons?: SlackBot['icons']
   files?: SlackFile[]
+  /** Its layout, where it was posted with one: all the words a message Slack posts itself may have. */
+  blocks?: SlackBlock[]
   thread_ts?: string
   reply_count?: number
   attachments?: SlackAttachment[]
@@ -427,6 +509,43 @@ export function forwardText(links: ExternalLink[]): string {
   }).join('\n\n')
 }
 
+/** The text of a message's rich text blocks, a line per section. */
+function blocksText(blocks: unknown): string {
+  type Element = { type?: unknown; text?: unknown; elements?: unknown }
+  const each = (list: unknown) => (Array.isArray(list) ? (list as (Element | null)[]) : [])
+  return each(blocks)
+    .filter((block) => block?.type === 'rich_text')
+    .flatMap((block) => each(block!.elements))
+    .map((section) => each(section?.elements).map((part) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : '')).join(''))
+    .join('\n')
+    .trim()
+}
+
+/** The huddle a Slack message stands for, or null for any other message. */
+const roomOf = (message: SlackMessage | null): SlackRoom | null =>
+  message && typeof message === 'object' && message.subtype === 'huddle_thread' && message.room && typeof message.room === 'object' ? message.room : null
+
+/**
+ * What a huddle says. Slack posts one as a message with no text and keeps the call beside it, in
+ * `room`. While it runs, that's Slack's own words for it; once it's over, that it happened and how
+ * long it ran, so the board reads a huddle, not "(no text)". Null for any other message.
+ */
+function huddleText(message: SlackMessage | null): string | null {
+  const room = roomOf(message)
+  if (!room) return null
+  if (room.has_ended !== true) return blocksText(message!.blocks) || 'A huddle started'
+  const minutes = Math.round((Number(room.date_end) - Number(room.date_start)) / 60)
+  if (!(minutes >= 0)) return 'A huddle happened'
+  return `A huddle happened · ${minutes < 60 ? `${Math.max(minutes, 1)} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`}`
+}
+
+/** Who was in a huddle that's over, each once, by their Slack ID: the first 50, and how many more there were. */
+function huddlePeople(message: SlackMessage | null): { users: string[]; more: number } {
+  const room = roomOf(message)
+  const all = room?.has_ended === true && Array.isArray(room.participant_history) ? [...new Set(room.participant_history.filter((user) => typeof user === 'string' && SLACK_USER_ID.test(user)))] : []
+  return { users: all.slice(0, MENTIONED_PER_MESSAGE_MAX), more: Math.max(all.length - MENTIONED_PER_MESSAGE_MAX, 0) }
+}
+
 /** Slack's answers that mean "no files from this app", not "try again". */
 const REFUSED = new Set([
   'missing_scope',
@@ -437,6 +556,9 @@ const REFUSED = new Set([
   'file_uploads_except_images_disabled',
   'file_upload_size_restricted',
 ])
+
+/** Slack's answers that mean "this app doesn't read that channel's messages", not "try again". */
+const UNREADABLE = new Set(['missing_scope', 'not_allowed_token_type', 'no_permission'])
 
 /** A Slack API error's code (`missing_scope`), with the scope it needed. */
 function slackError(error: unknown): string {
@@ -494,9 +616,6 @@ export function slack(app: string | SlackOptions, sync: SyncFn<SlackEvent>): Sla
   return new SlackProvider(typeof app === 'string' ? { adapter: app } : app, sync)
 }
 
-/** How many times to look for the message an upload made, about 15 seconds in all. */
-const SHARE_POLLS = 10
-
 type SlackWithTokens = Adapter & { webClient?: SlackClient; withBotToken?<T>(token: string, fn: () => T): T }
 
 /**
@@ -506,13 +625,25 @@ type SlackWithTokens = Adapter & { webClient?: SlackClient; withBotToken?<T>(tok
  */
 const SLACK_CLIENT = { retryConfig: { retries: 3, factor: 2, minTimeout: 500, randomize: true }, timeout: 30_000 }
 
-/** A Slack adapter and its client, from one Vercel Connect connector. */
+/**
+ * A typing status gets one try, and five seconds for it. One that Slack makes wait would land when
+ * whoever was typing may have posted since, and hold up whoever said so meanwhile. Slack's client
+ * keeps its retries per client, so typing has a client of its own.
+ */
+const SLACK_TYPING_CLIENT = { retryConfig: { retries: 0 }, rejectRateLimitedCalls: true, timeout: 5_000 }
+
+/** What Slack shows under a thread for typing that says nothing, as the adapter words it. */
+const TYPING = 'Typing...'
+
+/** A Slack adapter and its client, from one Vercel Connect connector, and the client its typing goes through. */
 function fromConnector(connector: string) {
   const credentials = connectSlackAdapter(connector)
-  const adapter = createSlackAdapter({ ...credentials, webClientOptions: SLACK_CLIENT }) as unknown as SlackWithTokens
   const botToken = credentials.botToken
-  const client = async () => adapter.withBotToken!(typeof botToken === 'function' ? await botToken() : botToken, () => adapter.webClient!)
-  return { adapter: adapter as Adapter, client }
+  const built = (webClientOptions: typeof SLACK_CLIENT | typeof SLACK_TYPING_CLIENT) => {
+    const adapter = createSlackAdapter({ ...credentials, webClientOptions }) as unknown as SlackWithTokens
+    return { adapter: adapter as Adapter, client: async () => adapter.withBotToken!(typeof botToken === 'function' ? await botToken() : botToken, () => adapter.webClient!) }
+  }
+  return { ...built(SLACK_CLIENT), typing: built(SLACK_TYPING_CLIENT).client }
 }
 
 export class SlackProvider extends ChatSyncProvider<SlackEvent> {
@@ -609,20 +740,27 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       return { channel: parsed[1]!, thread: parsed[2] ?? null }
     }
 
-    // Slack's events carry user IDs only; their pictures come from users.info, once each.
-    const avatars = new Map<string, Promise<string | null>>()
-    function avatarOf(user: string): Promise<string | null> {
-      let promise = avatars.get(user)
-      if (!promise) {
-        promise = client()
-          .then(async (web) => {
-            const profile = (await web?.users?.info({ user }))?.user?.profile
-            return profile?.image_72 ?? profile?.image_48 ?? null
-          })
-          .catch(() => null)
-        avatars.set(user, promise)
-      }
-      return promise
+    // Slack's events carry user IDs only: a user's names and picture come from one users.info, kept as the adapter keeps a user.
+    type KnownUser = { handle: string; name: string; avatar: string | null; isBot: boolean }
+    const users = new Map<string, { at: number; known: Promise<KnownUser | null> }>()
+    function userOf(user: string): Promise<KnownUser | null> {
+      const kept = users.get(user)
+      if (kept && Date.now() - kept.at < USER_FRESH_MS) return kept.known
+      const known = client()
+        .then(async (web): Promise<KnownUser | null> => {
+          const found = (await web?.users?.info({ user }))?.user
+          if (!found) return null
+          const handle = found.profile?.display_name || found.profile?.real_name || found.real_name || found.name || user
+          return { handle, name: found.real_name || found.profile?.real_name || handle, avatar: found.profile?.image_72 ?? found.profile?.image_48 ?? null, isBot: found.is_bot === true }
+        })
+        .catch(() => null)
+      const asked = { at: Date.now(), known }
+      users.set(user, asked)
+      // What Slack couldn't say isn't kept: the user's next event asks again.
+      void known.then((said) => {
+        if (!said && users.get(user) === asked) users.delete(user)
+      })
+      return known
     }
 
     // An app that posts with no user of its own, as it answers a slash command or through an incoming webhook, is
@@ -644,6 +782,52 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       return event && !event.user && event.bot_id ? (event as SlackMessage & { bot_id: string }) : null
     }
     const pictureOf = (icons: SlackBot['icons']) => icons?.image_72 ?? icons?.image_48 ?? null
+    /**
+     * A user as an event names them, with what it left for Slack to say: a name where their ID
+     * stands for one, a picture where they have none. What a message says of whoever wrote it (an
+     * app's username, its icon) stays. A user is described by `users.info`, and an app that
+     * posts with no user, known by its bot ID, by `bots.info`. One Slack won't describe stays as they were.
+     */
+    async function described(user: ExternalAuthor): Promise<ExternalAuthor> {
+      const id = user.id.startsWith('slack:user:') ? user.id.slice('slack:user:'.length) : null
+      if (id === null) return user
+      const unnamed = user.handle === id
+      if (!unnamed && user.avatar !== null) return user
+      if (SLACK_USER_ID.test(id)) {
+        const known = await userOf(id)
+        if (!known) return user
+        return { ...user, ...(unnamed ? { handle: known.handle, name: known.name } : {}), avatar: user.avatar ?? known.avatar, isBot: user.isBot || known.isBot }
+      }
+      if (!SLACK_BOT_ID.test(id)) return user
+      const bot = await botOf(id)
+      if (!bot) return user
+      return { ...user, ...(unnamed && bot.name ? { handle: bot.name, name: bot.name } : {}), avatar: user.avatar ?? pictureOf(bot.icons) }
+    }
+    /** Text with the name of each channel a webhook marked by its ID, as the adapter would have written it. */
+    async function channelsNamed(text: string): Promise<string> {
+      const ids = [...new Set([...text.matchAll(CHANNEL_MENTIONED)].map((found) => found[1]!))]
+      if (ids.length === 0) return text
+      const adapter = options.adapter as SlackInternals
+      const names = new Map(await Promise.all(ids.map(async (id) => [id, adapter.lookupChannel ? await adapter.lookupChannel(id).catch(() => id) : id] as const)))
+      return text.replace(CHANNEL_MENTIONED, (_, id: string) => names.get(id) ?? id)
+    }
+
+    /**
+     * A huddle's words with who was in it, once it's over: by name and never as mentions, since being
+     * in a call isn't being told something. Those Slack names, then how many it doesn't. They come
+     * from `raw`, what Slack sent for the huddle, and go only on the words the webhook made of it:
+     * nothing a message's text says names anyone.
+     */
+    async function withHuddlePeople(text: string, raw: unknown): Promise<string> {
+      const message = raw as SlackMessage | null
+      const { users, more } = huddlePeople(message)
+      if (users.length === 0 || text !== huddleText(message)) return text
+      const names = (await Promise.all(users.map(async (user) => (await userOf(user))?.name))).filter((name): name is string => !!name)
+      const unnamed = users.length - names.length + more
+      if (unnamed === 0) return `${text} · ${names.join(', ')}`
+      if (names.length === 0) return `${text} · ${unnamed === 1 ? '1 person' : `${unnamed} people`}`
+      return `${text} · ${names.join(', ')} and ${unnamed === 1 ? '1 other' : `${unnamed} others`}`
+    }
 
     // Slack's own mrkdwn → markdown, the way Chat SDK reads every Slack message.
     const converter = (options.adapter as { formatConverter?: { toAst(text: string): Parameters<typeof stringifyMarkdown>[0] } }).formatConverter
@@ -699,7 +883,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       platform: 'slack',
       adapter: options.adapter,
       canStartThreads: true,
-      startsThreadsWithFiles: true,
+      postsWithFiles: true,
       // The adapter uploads files given without text as their own message: here, right after the text.
       async uploadFiles(thread, files) {
         const sent = await options.adapter.postMessage(thread, { markdown: '', files })
@@ -707,6 +891,17 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       },
       uploadName: (file) => slackFileName(file.filename, file.mimeType),
       refusesFiles: (error) => REFUSED.has((error as { data?: { error?: string } } | null)?.data?.error ?? ''),
+      // With a connector, typing is one call on the client that tries once, and one Slack refuses throws, so
+      // the board lists only the threads that took it. An adapter of your own shows it itself, on its own client.
+      ...(connected
+        ? {
+            async startTyping(thread: string, _latest: string | null, status?: string) {
+              const { channel, threadTs } = (options.adapter as SlackInternals).decodeThreadId(thread)
+              const web = await connected.typing()
+              await web.assistant!.threads.setStatus({ channel_id: channel, thread_ts: threadTs, status: status ?? TYPING, loading_messages: [status ?? TYPING] })
+            },
+          }
+        : {}),
       async deleteFiles(ids) {
         const web = await client()
         for (const file of ids)
@@ -735,25 +930,28 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         if (!channel.is_member) console.warn(`[board] slack: invite the app to ${key}; its events don't arrive until it's in`)
         return channel.id
       },
-      // A forward has no text of its own: it says what it shares.
+      // A huddle has no text of its own: it says what it is. Nor has a forward: it says what it shares.
       markdown(message) {
         const text = mentionsById(markdownOf(message))
         if (text.trim()) return text
-        const raw = message.raw as { attachments?: SlackAttachment[] } | null
+        const raw = message.raw as SlackMessage | null
+        const huddle = huddleText(raw)
+        if (huddle !== null) return huddle
         const shared = Array.isArray(raw?.attachments) ? raw.attachments.filter((att) => att.is_share) : []
         return shared.length ? forwardText(slackLinks('', '', shared, mrkdwn)) : text
       },
-      // Who the text mentions, as each would be named had they written: the adapter's own record of them.
+      // Who the text mentions, each by their ID: `complete` says who they are, as it says of who wrote.
       async mentioned(text) {
         const users = [...new Set(extractMentions(text).flatMap((token) => (token.kind === 'actor' && token.actor.startsWith('slack:user:') ? [token.actor.slice('slack:user:'.length)] : [])))]
-        return Promise.all(
-          users.slice(0, MENTIONED_PER_MESSAGE_MAX).map(async (user) => {
-            const adapter = options.adapter as SlackInternals
-            const [known, avatar] = await Promise.all([adapter.lookupUser ? adapter.lookupUser(user).catch(() => null) : null, avatarOf(user)])
-            const handle = known?.displayName || user
-            return { id: `slack:user:${user}`, handle, name: known?.realName || handle, avatar, isBot: known?.isBot === true }
-          }),
-        )
+        return users.slice(0, MENTIONED_PER_MESSAGE_MAX).map((user) => ({ id: `slack:user:${user}`, handle: user, name: user, avatar: null, isBot: false }))
+      },
+      // What a webhook left for the import to ask Slack: who its author and the users it mentions
+      // are, the name of a channel its text mentions by ID alone, and who was in a huddle, which `raw` says.
+      async complete(event, raw) {
+        if (!('author' in event)) return event
+        if (event.kind !== 'message' && event.kind !== 'edited') return { ...event, author: await described(event.author) }
+        const [author, mentioned, text] = await Promise.all([described(event.author), Promise.all((event.mentioned ?? []).map(described)), channelsNamed(event.text).then((text) => withHuddlePeople(text, raw))])
+        return { ...event, author, text, ...(mentioned.length ? { mentioned } : {}) }
       },
       links(key, message) {
         const raw = message.raw as { text?: unknown; attachments?: SlackAttachment[]; team?: unknown } | null
@@ -958,17 +1156,17 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         }]
       },
       // The adapter calls an app that posts with no user "unknown" unless the message sets a username. What the
-      // message says of the app goes first, then Slack's record of the bot, then its ID, as for a user Slack won't describe.
+      // message says of the app goes first, then its ID: `complete` puts Slack's record of the bot where the ID stands.
       async author(author, raw) {
         const event = fromBot(raw)
         if (!event) return null
-        const name = event.username || event.bot_profile?.name || (await botOf(event.bot_id))?.name || event.bot_id
+        const name = event.username || event.bot_profile?.name || event.bot_id
         return { id: `slack:user:${author.userId}`, handle: name, name, avatar: null, isBot: true }
       },
+      // The picture a bot's message gives it. Anyone else's is `complete`'s to ask Slack for.
       async avatar(message: ChatMessage) {
         const event = fromBot(message.raw)
-        if (!event) return message.author.userId ? avatarOf(message.author.userId) : null
-        return pictureOf(event.icons) ?? pictureOf(event.bot_profile?.icons) ?? pictureOf((await botOf(event.bot_id))?.icons)
+        return event ? (pictureOf(event.icons) ?? pictureOf(event.bot_profile?.icons)) : null
       },
       groupThread: (thread) => thread,
       // A Slack thread is named by its root message's ts.
@@ -983,6 +1181,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     this.web = client
     // The adapter leaves a message's mentions to board, going out and coming in: a webhook reaches it without `ready()`.
     literalMentions(options.adapter as SlackInternals)
+    askNothingWhileReceiving(options.adapter as SlackInternals, () => this.receivingWebhook())
   }
 
   /**
@@ -999,73 +1198,118 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       const laidOut = await this.postDeployments(target, as, post.markdown, deployments)
       if (laidOut) return laidOut
     }
-    if (kind === 'channel' && post.files?.length && post.markdown.trim()) {
-      const sent = await this.postWithFiles(target, post.markdown, post.files)
-      if (sent) return sent
-      // Text alone, as a reply's goes: without `files`, the engine uploads them under it.
-      const { files: _files, ...text } = post
-      return (as ? await this.postNamed(target, as, text.markdown) : null) ?? super.post(target, kind, text)
+    if (post.files?.length) {
+      if (post.files.every((file) => LAYOUT_IMAGES.has(file.mimeType ?? ''))) {
+        const sent = await this.postWithImages(target, as, post.markdown, post.files)
+        if (sent) return sent
+      }
+      if (post.markdown.trim()) {
+        // Text alone: without `files`, the engine uploads them under it.
+        const { files: _files, ...text } = post
+        return (as ? await this.postNamed(target, as, text.markdown) : null) ?? super.post(target, kind, text)
+      }
     }
     return (as && !post.files?.length ? await this.postNamed(target, as, post.markdown) : null) ?? super.post(target, kind, post)
   }
 
   /**
-   * A new thread whose root shows its files under its text, as one message: Slack makes
-   * that message from an upload's `initial_comment`, and names it only on the file, a
-   * moment later. A file upload can't set a username, so it goes out as the app, label and all.
-   * Null, before anything is sent, where the client can't, or the app can't read files
-   * (`files:read`) to find that message.
+   * A message that shows its images in the message itself, under its text and its author's
+   * name, a new thread's first or a reply: each image is uploaded as the app's own, shared
+   * nowhere, and the message's layout shows it by Slack's ID for it. Only images Slack shows
+   * that way (PNG, JPEG, GIF); a message with any other file posts its text, and its files
+   * follow in the thread.
+   * Null, with nothing left in Slack, where the client can't, the app can't read the message
+   * back (an edit has to), the text is more than a layout takes, or Slack won't take the layout:
+   * the message goes out that same way.
    */
-  private async postWithFiles(target: string, markdown: string, files: ProviderFile[]): Promise<ProviderDelivery | null> {
+  private async postWithImages(target: string, as: ProviderSender | undefined, markdown: string, files: ProviderFile[]): Promise<ProviderDelivery | null> {
     const adapter = (await this.ready()) as SlackInternals
     const web = await this.web()
-    const toMrkdwn = adapter.formatConverter?.toResponseUrlText
-    if (!web?.files?.uploadV2 || !web.files.info || !toMrkdwn || !(await this.hasScope(web, 'files:read'))) return null
-    const threadId = this.toChat(target)
-    const { channel } = adapter.decodeThreadId(threadId)
-    const uploaded = await web.files.uploadV2({
-      channel_id: channel,
-      initial_comment: toMrkdwn.call(adapter.formatConverter, { markdown }),
-      file_uploads: files.map((file) => ({ file: Buffer.from(file.data), filename: slackFileName(file.filename, file.mimeType) })),
-    })
-    const ids = (uploaded.files?.[0]?.files ?? []).map((file) => file.id).filter((id): id is string => !!id)
-    // From here on the message is in Slack, so no error may read as a refusal, which would post the text again,
-    // and a passing one is waited out: a throw retries the delivery, and that uploads it all again.
-    const found = async () => {
-      let failure: unknown = new Error('never shared')
-      for (let attempt = 0; attempt < SHARE_POLLS; attempt++) {
-        try {
-          const shares = (await web.files!.info!({ file: ids[0]! })).file?.shares
-          const ts = shares?.public?.[channel]?.[0]?.ts ?? shares?.private?.[channel]?.[0]?.ts
-          if (ts) return ts
-        } catch (error) {
-          if (REFUSED.has((error as { data?: { error?: string } } | null)?.data?.error ?? '')) throw error
-          failure = error
+    if (!web?.chat || !web.files?.uploadV2 || !(await this.showsImages(web))) return null
+    const username = as ? slackUsername(as) : null
+    const named = as && username !== null && (await this.canCustomize(web)) ? { username, icon: slackIcon(as.avatar), name: as.name } : null
+    const own = named ? withoutLabel(markdown, named.name) : markdown
+    // A message of files alone is its label and nothing after it: under its author's name, no text at all.
+    const text = named && own.trim() === `**${named.name}**:` ? '' : own
+    const names = files.map((file) => slackFileName(file.filename, file.mimeType))
+    if (!imagesLayout(text, [], textOf(adapter))) return null
+    const { channel, threadTs } = adapter.decodeThreadId(this.toChat(target))
+    const uploaded = await web.files.uploadV2({ file_uploads: files.map((file, at) => ({ file: Buffer.from(file.data), filename: names[at]! })) })
+    const ids = (uploaded.files ?? []).flatMap((group) => group.files ?? []).map((file) => file.id).filter((id): id is string => !!id)
+    // The uploads are the app's alone, so one no message shows is taken back.
+    const discard = () => Promise.all(ids.map((file) => web.files!.delete({ file }).catch(() => undefined)))
+    if (ids.length !== files.length) {
+      await discard()
+      throw new Error(`slack: files.uploadV2 returned ${ids.length} file IDs for ${files.length} files`)
+    }
+    const layout = imagesLayout(text, ids.map((id, at) => ({ id, name: names[at]! })), textOf(adapter))!
+    let sent: { ts?: string } | undefined
+    for (let attempt = 0; !sent; attempt++) {
+      try {
+        sent = await web.chat.postMessage({
+          channel,
+          ...(threadTs ? { thread_ts: threadTs } : {}),
+          ...layout,
+          unfurl_links: false,
+          unfurl_media: false,
+          ...(named ? { username: named.username, ...(named.icon ? { icon_url: named.icon } : {}) } : {}),
+        })
+      } catch (error) {
+        const wait = layoutRefused(error) ? LAYOUT_WAITS_MS[attempt] : undefined
+        if (wait !== undefined) {
+          await new Promise((resolve) => setTimeout(resolve, wait))
+          continue
         }
-        await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 2000)))
+        // What Slack answered wasn't sent. Anything else may have been, and its images stay for it.
+        if ((error as { data?: { error?: string } } | null)?.data?.error) await discard()
+        if (layoutRefused(error)) return null
+        throw error
       }
-      throw failure
     }
-    if (!ids[0]) throw new Error('slack: files.uploadV2 returned no file IDs')
-    let ts: string
-    try {
-      ts = await found()
-    } catch (error) {
-      throw new Error(`slack: couldn't find the message uploading ${ids[0]} made in ${channel} (${slackError(error)})`)
-    }
-    return { thread: this.toNative(`${adapter.name}:${channel}:${ts}`), message: ts, files: ids }
+    if (!sent.ts) throw new Error('slack: chat.postMessage returned no ts')
+    return { thread: this.toNative(`${adapter.name}:${channel}:${threadTs || sent.ts}`), message: sent.ts, files: ids }
   }
 
-  /** An edit keeps the label out only where the message went out under its author's name. */
+  /**
+   * An edit keeps the label out only where the message went out under its author's name, and
+   * sends a message's images again with its new text: Slack drops a layout an edit doesn't
+   * repeat. So an edit to a message Slack couldn't be asked about throws, with nothing changed.
+   */
   override async edit(thread: string, message: string, body: ProviderPost) {
     const { as, deployments, external, ...given } = body
     const html = withoutHtml(given.markdown)
     const post = { ...given, markdown: external ? withoutBroadcasts(html) : html }
-    // Only an app that may name a message's sender ever sent one under a name.
-    const named = as && (await this.web().then((web) => !!web && this.canCustomize(web), () => false)) ? await this.sentAs(thread, message, as) : false
+    // Only an app that may name a message's sender ever sent one under a name, and only one that
+    // shows images ever put them in a message's layout.
+    const web = await this.web().catch(() => undefined)
+    const mayName = as && web ? await this.canCustomize(web).catch(() => false) : false
+    const mayShow = web ? await this.showsImages(web) : false
+    const found = mayName || mayShow ? await this.sent(thread, message, mayShow) : undefined
+    const username = as ? slackUsername(as) : null
+    const named = mayName && username !== null && found?.username === username
     const edited = named && as ? { ...post, markdown: withoutLabel(post.markdown, as.name) } : post
     if (deployments && !edited.files && (await this.editDeployments(thread, message, edited.markdown, deployments))) return
+    const images = imagesIn(found)
+    if (images.length && !edited.files) {
+      const text = named && as && edited.markdown.trim() === `**${as.name}**:` ? '' : edited.markdown
+      if (await this.editWithImages(thread, message, text, images)) return
+    }
     await super.edit(thread, message, edited)
+  }
+
+  /** An edit to a message that shows images: its text, replaced, over the same images. False, with nothing changed, where a post would be null, or board's client can't edit. */
+  private async editWithImages(thread: string, message: string, markdown: string, images: { id: string; name: string }[]): Promise<boolean> {
+    const adapter = (await this.ready()) as SlackInternals
+    const web = await this.web().catch(() => undefined)
+    const layout = imagesLayout(markdown, images, textOf(adapter))
+    if (!web?.chat?.update || !layout) return false
+    try {
+      await web.chat.update({ channel: adapter.decodeThreadId(this.toChat(thread)).channel, ts: message, ...layout })
+    } catch (error) {
+      if (layoutRefused(error)) return false
+      throw error
+    }
+    return true
   }
 
   /**
@@ -1127,13 +1371,17 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     const web = await this.web()
     const username = slackUsername(as)
     if (!web?.chat || !adapter.formatConverter?.toSlackPayload || username === null || !(await this.canCustomize(web))) return null
+    // A message of files alone is its label and nothing after it, and Slack takes no message
+    // without text: the label stays, and it goes out as the app's.
+    const own = withoutLabel(markdown, as.name)
+    if (!own.trim()) return null
     const threadId = this.toChat(target)
     const { channel, threadTs } = adapter.decodeThreadId(threadId)
     const icon = slackIcon(as.avatar)
     const sent = await web.chat.postMessage({
       channel,
       ...(threadTs ? { thread_ts: threadTs } : {}),
-      ...adapter.formatConverter.toSlackPayload({ markdown: withoutLabel(markdown, as.name) }),
+      ...adapter.formatConverter.toSlackPayload({ markdown: own }),
       unfurl_links: false,
       unfurl_media: false,
       username,
@@ -1148,6 +1396,15 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return this.hasScope(web, 'chat:write.customize')
   }
 
+  /**
+   * Whether the app shows a message's images in the message itself: only where it can read that
+   * message back (`channels:history`, or `groups:history` for a private channel), which an edit
+   * has to do to keep them.
+   */
+  private async showsImages(web: SlackClient): Promise<boolean> {
+    return !!web.conversations.replies && ((await this.hasScope(web, 'channels:history')) || (await this.hasScope(web, 'groups:history')))
+  }
+
   /** Whether the app has a scope, from its scopes, asked once. */
   private async hasScope(web: SlackClient, scope: string): Promise<boolean> {
     this.scopes ??= (async () => (await web.auth?.test())?.response_metadata?.scopes ?? [])().catch((error: unknown) => {
@@ -1158,17 +1415,21 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return (await this.scopes).includes(scope)
   }
 
-  /** Whether a message Slack has went out under the sender's name. */
-  private async sentAs(thread: string, message: string, as: ProviderSender): Promise<boolean> {
-    const username = slackUsername(as)
-    if (username === null) return false
+  /**
+   * A message as Slack has it: the name it went out under, and its layout. Undefined where
+   * board's client can't read it, or the read failed. With `sure`, a read that failed throws,
+   * unless Slack said the app may not read there at all: what the message shows has to be known.
+   */
+  private async sent(thread: string, message: string, sure = false): Promise<SlackMessage | undefined> {
     const web = await this.web().catch(() => undefined)
     const channel = thread.slice(0, thread.indexOf(':'))
-    if (!web?.conversations.replies || !channel) return false
-    const found = await web.conversations
+    if (!web?.conversations.replies || !channel) return undefined
+    return web.conversations
       .replies({ channel, ts: message, oldest: message, latest: message, inclusive: true, limit: 1 })
-      .then((page) => page.messages?.find((m) => m.ts === message), () => undefined)
-    return found?.username === username
+      .then((page) => page.messages?.find((m) => m.ts === message), (error: unknown) => {
+        if (!sure || UNREADABLE.has((error as { data?: { error?: string } } | null)?.data?.error ?? '')) return undefined
+        throw new Error(`slack: couldn't read ${channel} ${message} to edit it (${slackError(error)})`)
+      })
   }
 
   /**

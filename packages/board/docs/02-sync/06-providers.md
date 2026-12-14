@@ -74,7 +74,8 @@ sync: {
 The other hooks cover what differs between platforms: `groupThread` (which
 board thread an external thread belongs to, like GitHub's review threads),
 `channelOf`, `toChatId` and `fromChatId` (ID encodings), `markdown` and `author`
-(reading a message), `isRoot`, `context`, `fetchRoot`, `links`, `locate` and
+(reading a message), `complete` (what [the import asks the platform](#optional-methods)
+of an event), `isRoot`, `context`, `fetchRoot`, `links`, `locate` and
 `url`, `mention` and `findByEmail`, `read` and `join`, `uploadFiles` and
 `refusesFiles`, `startTyping`, and `intercept` and `missed` (webhook events the
 adapter doesn't emit). `person` says
@@ -244,6 +245,13 @@ returns. Events outside the channels the sync function's helpers route, and
 outside threads the board syncs, are dropped; see [What the webhook keeps](./02-functions.md#what-the-webhook-keeps).
 If storing fails, the webhook answers 500 so the platform retries.
 
+**Order.** A thread's events are imported one at a time, in the order `receive`
+emitted them. So emit an event before asking the platform about it: a message
+whose webhook waits on a lookup queues behind a quick reply sent after it, and
+lands after it. Name a user by their ID in `receive`, and fill in what only
+the platform can say in [`complete(event, raw)`](#optional-methods), which the
+board calls as it imports the event.
+
 **Options** passed to `super()`:
 
 | Option | Default | Means |
@@ -252,6 +260,7 @@ If storing fails, the webhook answers 500 so the platform retries.
 | `canStartThreads` | `false` | A board root can start a thread in a mirrored channel. |
 | `singleReaction` | `false` | One reaction per person per message, as on WhatsApp. |
 | `uploadsFiles` | `false` | Files go to the platform with `uploadFiles`; otherwise each gets a line in the text. |
+| `postsWithFiles` | `false` | `post` is handed a message's files with its text, to send as one message. When its answer has no `files`, they go with `uploadFiles` after it. |
 | `person` | none | [Who a platform user is](./01-overview.md#who-a-platform-user-is) on the board: `(user) => actorId \| null`. Take it in your own options and pass it on. |
 
 ## Optional methods
@@ -265,6 +274,7 @@ Each has a default that does nothing, or says the platform can't:
 | `uploadFiles(thread, files)`, `deleteFiles(ids)`, `refusesFiles(error)` | Files out. `refusesFiles` tells a permanent refusal (notes instead) from a failure worth retrying |
 | `fetchFile(file, raw)` | Files in. `raw` is the event that named the file, as the inbox kept it, for a platform whose event is the file |
 | `fetchRoot(thread)` | Recovering a root when a reply arrives in a thread the board hasn't seen |
+| `complete(event, raw)` | What a webhook left for the platform to say of an event: its author's name and picture, and those of the users it mentions. The board calls it as it imports the event, in its thread's turn, and takes the event it returns, which stays in its thread. `raw` is the payload `receive` emitted with the event: ask about what the platform sent, not what a message's text says |
 | `fetchLink(link, linker)` | Reading a linked message the platform didn't describe. `linker` is the message that links it, where the platform may have described it since |
 | `permalink(event)` | A sync function's `permalink()`: the platform's own link to the event's message |
 | `inboxChannel(key, thread)` | The platform channel a thread is in (`desk:support` for `desk:support:t_812`), without calling the platform: `sync.channel` going out, which `channels` routes by |
