@@ -126,7 +126,7 @@ issue. Resolving review conversations isn't synced.
 | `pr.edited`, `issue.edited` | A new title edits the root to say it, and its copies elsewhere follow. A new description changes nothing |
 | `pr.ready`, `pr.draft` | Sets `state` to `open` or `draft` |
 | `pr.reopened` | A reply ("reopened by julian") and `state=open`, or `state=draft` for a draft |
-| `pr.synchronized` | New commits: sets `head` to the PR's latest commit and unsets the PR's `ci.<repo ID>-<number>.*`, with no reply |
+| `pr.synchronized` | New commits: sets `head` to the PR's latest commit, which unsets the PR's `ci.<repo ID>-<number>.*` from other commits, with no reply |
 | `pr.closed` | A reply ("merged by julian" or "closed by julian") and `state=merged` or `state=closed` |
 | `ci.failed` | A GitHub Actions workflow failed, timed out, or didn't start on the PR's latest commit: a reply from `github-actions[bot]` ("check failed on www#123 at a1b2c3d: <run link>") and `ci.<repo ID>-<number>.<workflow file>=<conclusion>` |
 | `ci.passed` | That workflow passed on the PR's latest commit: unsets `ci.<repo ID>-<number>.<workflow file>`, with no reply |
@@ -153,14 +153,15 @@ said so too, and a `reopened` that comes after a newer close leaves it closed.
 
 Other events move `updated`, so three things keep times of their own. The title
 keeps one in `updated.title`, which only a rename, or the event that made the
-root, moves: a rename that comes after a newer label change still lands, and an
+root, moves (a comment that opens the thread included, since it says the
+title too): a rename that comes after a newer label change still lands, and an
 older rename never does. The verdict keeps its review's in `updated.review`,
 which only a review with a verdict moves. A comment's reply keeps its own
 `updated`, so an edit older than the one it shows changes nothing. An edit that
 comes before its comment lands the comment, edited. A delete that comes first
 posts nothing: it adds the comment's ID to the root's `sync.deleted`, which
-keeps the newest that fit in 256 bytes, and the comment, when it comes, lands
-nothing. Either one opens the PR's thread from
+keeps the newest that fit in 256 bytes, and the comment, or an edit of it, when
+it comes, lands nothing. Either one opens the PR's thread from
 what its webhook says of the PR when it comes before the PR's other events, as
 a new comment does. A comment's webhook carries the PR without its draft or
 its head, so what it says of the labels lands only when it isn't older than
@@ -170,7 +171,13 @@ A root holds the latest verdict only, so dismissing it leaves none, not the one
 before it: ada asks for changes, grace approves, grace's approval is dismissed,
 and the root has no `review`. Dismissing an older review changes nothing. A
 review whose dismissal came first lands no verdict, since the root keeps the
-dismissed review's ID in `review.dismissed`.
+dismissed reviews' IDs in `review.dismissed`, the newest that fit in 256 bytes.
+
+A PR's CI results are its commit's. Any event that moves `head`, a push or a
+newer event that says the PR is already there, unsets the results of other
+commits, so a push that comes late finds them gone. A result for the new
+commit that comes before either stays: the root keeps which commit each was
+for in `sync.ci.<repo ID>-<number>`.
 
 What [`githubEvents`](#events-only) lands mentions no one on the board: an `@`
 in a title, a comment, or a review gets an invisible word joiner after it, so
@@ -210,7 +217,7 @@ is the PR's whole conversation. Label changes are ordinary events: a PR leaving
   assignees with each event, so the mirror sets those and unsets any `tag.*` or
   `assignee.*` key GitHub doesn't have. A missed `unlabeled` heals on the next
   event, and a label change that changes nothing writes nothing.
-- **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`, `review.dismissed`, `updated`, `updated.title`, `updated.review`, `tag.*`, and `assignee.*`** on GitHub roots.
+- **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`, `review.dismissed`, `updated`, `updated.title`, `updated.review`, `ci.*`, `sync.*`, `tag.*`, and `assignee.*`** on GitHub roots.
   Change them on the board, and the next GitHub event overwrites them. Other board
   labels are yours, and never sync out.
 

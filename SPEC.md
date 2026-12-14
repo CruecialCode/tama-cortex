@@ -3576,14 +3576,14 @@ the GitHub App's webhooks:
 | `pr.opened` | A root, labeled `pr=owner/repo#123` and `state=open` or `state=draft`, joined to the PR thread |
 | `pr.ready`, `pr.draft` | Updates `state` (`open`, `draft`). A ready PR the board hasn't seen gets its root |
 | `pr.reopened` | A reply ("reopened by ada"), and `state=open` or `state=draft` |
-| `pr.synchronized` | New commits: updates `head` and unsets the PR's `ci.<repo ID>-<number>.*`. No reply. A PR the board hasn't seen gets its root |
+| `pr.synchronized` | New commits: updates `head`, which unsets the PR's `ci.<repo ID>-<number>.*` from other commits. No reply. A PR the board hasn't seen gets its root |
 | `ci.failed` | A completed `workflow_run` that failed, timed out, or didn't start, on each PR in its `pull_requests` whose head is the run's commit: a reply from `github-actions[bot]` ("check failed on www#123 at a1b2c3d: <run link>") and `ci.<repo ID>-<number>.<workflow file>=<conclusion>` (`ci.1001-123.check` for PR #123's `.github/workflows/check.yml`, in the repo with ID 1001). No root for a PR the board hasn't seen |
 | `ci.passed` | The same for a run that succeeded: unsets `ci.<repo ID>-<number>.<workflow file>`. No reply. Other conclusions (`cancelled`, `skipped`, `neutral`) change nothing |
 | `issue.opened` | A root, labeled `issue=owner/repo#45` and `state=open` |
 | `issue.closed`, `issue.reopened` | A reply ("closed by ada", "reopened by ada"), and `state=closed` or `state=open` |
 | `comment` | A reply. This covers issue comments, PR comments, and inline review comments, whose `context` is `path:line` |
 | `review.submitted` | A reply such as "approved by ada", plus the review body. `approved` and `changes requested` set `review`, `review.by` (the reviewer), and `review.id` (GitHub's review ID) |
-| `review.dismissed` | Unsets `review`, `review.by`, and `review.id` only while they're the dismissed review's, so a newer verdict stays. The root keeps the ID in `review.dismissed`, so a review whose dismissal came first lands no verdict. Only the latest verdict is kept: dismissing it leaves none |
+| `review.dismissed` | Unsets `review`, `review.by`, and `review.id` only while they're the dismissed review's, so a newer verdict stays. The root adds the ID to `review.dismissed` (space-separated, the newest that fit in 256 bytes), so a review whose dismissal came first lands no verdict. Only the latest verdict is kept: dismissing it leaves none |
 | `pr.closed` | A reply ("merged by julian" or "closed by julian"), and `state=merged` or `state=closed` |
 | `pr.labeled`, `pr.unlabeled`, `issue.labeled`, `issue.unlabeled` | Reconciles `tag.*` labels. No reply |
 | `pr.assigned`, `pr.unassigned`, `issue.assigned`, `issue.unassigned` | Reconciles `assignee.*` labels. No reply |
@@ -3623,7 +3623,7 @@ vb read issues --label tag.bug                     # issues labeled bug
   each sets `state`, `head`, `tag.*`, and `assignee.*` as they were then, and the
   root keeps that time (`updated_at`) in `updated`: an older event changes none
   of them and still posts its reply. The title goes by `updated.title`, which
-  only a rename or the event that made the root moves, and the verdict by
+  only a rename or the event that made the root (a comment's included) moves, and the verdict by
   `updated.review`, which only a review with a verdict moves. A comment's
   webhook has no draft or head, so what it says lands only when it isn't older
   than `updated`, and moves no time. A comment's reply keeps its own
@@ -3631,18 +3631,25 @@ vb read issues --label tag.bug                     # issues labeled bug
   that comes first posts nothing (Vercel's API refuses a message with no text,
   and a deleted one still shows): it adds the comment's ID to the root's
   `sync.deleted`, space-separated, the newest that fit in 256 bytes, so the
-  comment lands nothing when it comes. Either opens the PR's thread when it
+  comment, or an edit of it, lands nothing when it comes. Either opens the PR's thread when it
   comes before all of the PR's events, as a new comment does. With no root to
   hold the ID (a sync function that lands no lifecycle, on a platform with no
   root to fetch), or when its write fails, the delete does nothing and the
   comment lands when it comes: an early delete never stops its thread.
+- **A PR's CI results are its commit's.** Any event that moves `head` (a push,
+  or a newer event that already says the new commit) unsets the PR's
+  `ci.<repo ID>-<number>.*` written for another commit, so a push that comes
+  after it finds them gone. A `workflow_run` writes for its own commit and
+  unsets none of another's, and the root keeps which commit each was for in
+  `sync.ci.<repo ID>-<number>` (`<sha>=<workflow>,<workflow> …`, the oldest
+  dropped to fit 256 bytes; one dropped counts as the commit `head` named).
 
 - **Label changes are ordinary `labels.changed` events,** attributed to the
   GitHub actor who caused them. The before/after filter rule means a PR leaving
   `state=open` is delivered to anyone watching that view.
 - **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`,
-  `review.dismissed`, `updated`, `updated.title`, `updated.review`, `tag.*`,
-  and `assignee.*` on GitHub roots.** If someone changes them on the board, the next GitHub event
+  `review.dismissed`, `updated`, `updated.title`, `updated.review`, `ci.*`,
+  `sync.*`, `tag.*`, and `assignee.*` on GitHub roots.** If someone changes them on the board, the next GitHub event
   overwrites them.
 - **Board labels never sync out to platforms.**
 - **Repo functions control whether defaults run.** `sync.import(channel)`
