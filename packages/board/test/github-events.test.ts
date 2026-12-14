@@ -225,6 +225,21 @@ it("renames a PR's root when its rename comes after a newer label change, and ne
   expect((await read())[0]!.text).toBe(`PR #7: Cache sessions in Redis\n${URL7}`)
 })
 
+it("keeps the title a comment opened the thread with when an older rename comes after it", async () => {
+  const { forward, landed, read } = await setup()
+  const retitled = (title: string, minute: number) => ({ action: 'edited', changes: { title: { from: 'x' } }, pull_request: pr({ title, updated_at: at(minute) }), repository: web, sender: ada })
+  // Renamed at :10 and commented on at :20: the comment came first, with the PR's title then.
+  await forward('issue_comment', commented(501, 'Can we split this?', { issue: prAsIssue({ title: 'Cache sessions in Redis', updated_at: at(20) }) }))
+  await landed(2)
+  await forward('pull_request', retitled('Cache sessions', 10))
+  await forward('issue_comment', commented(502, 'Done.'))
+  await landed(3)
+  expect((await read())[0]!.text).toBe(`PR #7: Cache sessions in Redis\n${URL7}`)
+  // A rename after the comment still lands.
+  await forward('pull_request', retitled('Cache sessions in memory', 30))
+  await vi.waitFor(async () => expect((await read())[0]!.text).toBe(`PR #7: Cache sessions in memory\n${URL7}`))
+})
+
 it('moves a PR to draft and to its new head when those come after a newer comment', async () => {
   const { forward, landed, read } = await setup()
   await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })

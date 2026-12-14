@@ -1622,7 +1622,8 @@ function partApplies(part: Part, labels: Record<string, string>): boolean {
  * What a lifecycle event keeps on a root with `labels` to judge later ones by: `updated`; `updated.title`
  * when it renames the root or makes it (`making`), which says its title too; its part's `updated.<name>`
  * and `<name>.id`, or for a part taken back, its ID added to `<name>.dismissed`, which holds every one
- * taken back that fits. An event that carries only part of its thread keeps neither time.
+ * taken back that fits. An event that carries only part of its thread keeps no `updated`, but one that
+ * makes the root keeps `updated.title`: whatever else it lacks, it says the title as it was then.
  */
 function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>, labels: Record<string, string>, making = false): Record<string, string> {
   const part = event.part
@@ -1632,7 +1633,8 @@ function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>, labels: 
     : part.dismissed ? (dismissed === null ? {} : { [`${part.name}.dismissed`]: dismissed })
     : { [`updated.${part.name}`]: part.updated, ...(part.id === undefined ? {} : { [`${part.name}.id`]: part.id }) }
   const whole = event.updated && !event.partial ? event.updated : undefined
-  return { ...(whole ? { updated: whole } : {}), ...(whole && (event.retitled || making) ? { 'updated.title': whole } : {}), ...parts }
+  const titled = making ? event.updated : event.retitled ? whole : undefined
+  return { ...(whole ? { updated: whole } : {}), ...(titled ? { 'updated.title': titled } : {}), ...parts }
 }
 
 /** A lifecycle root's text: the title, its link, and what the PR or issue says. */
