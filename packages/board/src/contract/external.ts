@@ -202,7 +202,24 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
      * go by its time, kept in the root's `updated.<name>` label, and not by `updated`. So a review
      * that came late still says its verdict when no newer review did, however the PR changed since.
      */
-    part: z.object({ name: z.string().regex(/^[a-z0-9]+$/).max(20), updated: z.string().max(64), keys: z.array(z.string()).max(20) }).optional(),
+    part: z
+      .object({
+        name: z.string().regex(/^[a-z0-9]+$/).max(20),
+        updated: z.string().max(64),
+        keys: z.array(z.string()).max(20),
+        /**
+         * Which one it is on the platform (a review's ID), kept in the root's `<name>.id` label beside
+         * the keys it wrote, so that taking it back takes back only what it wrote.
+         */
+        id: z.string().max(64).optional(),
+        /**
+         * The part `id` is taken back, as a dismissed review is: its keys and `<name>.id` are unset only
+         * while the root's `<name>.id` is still `id`, so a newer part's stay. The root keeps `id` in
+         * `<name>.dismissed`, so the part, should it come after, writes nothing.
+         */
+        dismissed: z.literal(true).optional(),
+      })
+      .optional(),
     author: ExternalAuthor,
     /** Who a root this event makes is by, where that's not who did it: a PR's author, on a root a review opens. */
     rootAuthor: ExternalAuthor.optional(),

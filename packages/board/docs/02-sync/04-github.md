@@ -130,8 +130,8 @@ issue. Resolving review conversations isn't synced.
 | `pr.closed` | A reply ("merged by julian" or "closed by julian") and `state=merged` or `state=closed` |
 | `ci.failed` | A GitHub Actions workflow failed, timed out, or didn't start on the PR's latest commit: a reply from `github-actions[bot]` ("check failed on www#123 at a1b2c3d: <run link>") and `ci.<repo ID>-<number>.<workflow file>=<conclusion>` |
 | `ci.passed` | That workflow passed on the PR's latest commit: unsets `ci.<repo ID>-<number>.<workflow file>`, with no reply |
-| `review.submitted` | A reply with the verdict ("approved by ada", "changes requested by ada") and the review's body. Approvals and change requests set `review` |
-| `review.dismissed` | Unsets `review` |
+| `review.submitted` | A reply with the verdict ("approved by ada", "changes requested by ada") and the review's body. Approvals and change requests set `review`, `review.by` (the reviewer), and `review.id` (GitHub's ID for the review) |
+| `review.dismissed` | Unsets `review`, `review.by`, and `review.id` while they're the dismissed review's: a newer verdict, anyone's, stays |
 | `issue.opened` | A root labeled `issue=owner/repo#45` and `state=open` |
 | `issue.closed`, `issue.reopened` | A reply ("closed by ada", "reopened by ada") and `state` |
 | `pr.labeled`, `pr.unlabeled`, `issue.labeled`, `issue.unlabeled` | Reconciles `tag.*`, with no reply |
@@ -152,6 +152,12 @@ An event older than that changes no labels and no title, and still posts its
 reply: a `reopened` that comes after a newer close leaves the PR closed. A
 comment's reply keeps its own `updated`, so an edit older than the one it shows
 changes nothing, whatever the PR did since.
+
+A root holds the latest verdict only, so dismissing it leaves none, not the one
+before it: ada asks for changes, grace approves, grace's approval is dismissed,
+and the root has no `review`. Dismissing an older review changes nothing. A
+review whose dismissal came first lands no verdict, since the root keeps the
+dismissed review's ID in `review.dismissed`.
 
 What [`githubEvents`](#events-only) lands mentions no one on the board: an `@`
 in a title, a comment, or a review gets an invisible word joiner after it, so
@@ -191,7 +197,7 @@ is the PR's whole conversation. Label changes are ordinary events: a PR leaving
   assignees with each event, so the mirror sets those and unsets any `tag.*` or
   `assignee.*` key GitHub doesn't have. A missed `unlabeled` heals on the next
   event, and a label change that changes nothing writes nothing.
-- **The mirror owns `state`, `review`, `updated`, `updated.review`, `tag.*`, and `assignee.*`** on GitHub roots.
+- **The mirror owns `state`, `review`, `review.by`, `review.id`, `review.dismissed`, `updated`, `updated.review`, `tag.*`, and `assignee.*`** on GitHub roots.
   Change them on the board, and the next GitHub event overwrites them. Other board
   labels are yours, and never sync out.
 

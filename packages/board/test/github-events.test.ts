@@ -208,6 +208,82 @@ it("keeps the newer review's verdict when an older one comes after it, however t
   expect((await read())[0]!.labels.review).toBe('approved')
 })
 
+const linus = { login: 'linus', id: 44, type: 'User', avatar_url: 'https://avatars.example/linus' }
+
+/** A review of acme/web#7 by `user`, as `pull_request_review` carries it: submitted, or dismissed by ada. */
+const review = (action: 'submitted' | 'dismissed', id: number, user: typeof grace, state: string, submitted: string) => ({
+  action,
+  review: { id, user, state: action === 'dismissed' ? 'dismissed' : state, body: '', submitted_at: submitted },
+  pull_request: pr({ updated_at: submitted }),
+  repository: web,
+  sender: action === 'dismissed' ? ada : user,
+})
+const at = (minute: number) => `2026-03-01T10:${String(minute).padStart(2, '0')}:00Z`
+
+it("keeps another reviewer's verdict when an earlier review is dismissed, even one from the same second", async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  // GitHub's times go to the second: grace and linus approved in the same one, grace first.
+  await forward('pull_request_review', review('submitted', 11, grace, 'approved', at(10)))
+  await landed(2)
+  await forward('pull_request_review', review('submitted', 12, linus, 'approved', at(10)))
+  await vi.waitFor(async () => expect((await read())[0]!.labels['review.by']).toBe('linus'))
+  await forward('pull_request_review', review('dismissed', 11, grace, 'approved', at(10)))
+  // Wait for the dismissal to be handled, then read.
+  await forward('issue_comment', commented(501, 'Thanks both.'))
+  await landed(4)
+  expect((await read())[0]!.labels).toMatchObject({ review: 'approved', 'review.by': 'linus', 'review.id': '12' })
+})
+
+it('takes back the verdict of the review that was dismissed', async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await forward('pull_request_review', review('submitted', 11, grace, 'approved', at(10)))
+  await vi.waitFor(async () => expect((await read())[0]!.labels.review).toBe('approved'))
+  await forward('pull_request_review', review('dismissed', 11, grace, 'approved', at(10)))
+  await vi.waitFor(async () => expect((await read())[0]!.labels.review).toBeUndefined())
+  expect(Object.keys((await read())[0]!.labels).filter((key) => key === 'review.by' || key === 'review.id')).toEqual([])
+  expect(await landed(2)).toHaveLength(2)
+})
+
+it('keeps only the latest verdict: dismissing it leaves none, not the one before', async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await forward('pull_request_review', review('submitted', 11, grace, 'changes_requested', at(10)))
+  await forward('pull_request_review', review('submitted', 12, linus, 'approved', at(20)))
+  await vi.waitFor(async () => expect((await read())[0]!.labels['review.by']).toBe('linus'))
+  await forward('pull_request_review', review('dismissed', 12, linus, 'approved', at(20)))
+  await vi.waitFor(async () => expect((await read())[0]!.labels.review).toBeUndefined())
+  // grace's change request, older than linus's approval, still changes nothing when it comes again.
+  await forward('pull_request_review', review('submitted', 11, grace, 'changes_requested', at(10)))
+  await landed(4)
+  expect((await read())[0]!.labels.review).toBeUndefined()
+})
+
+it("keeps a review's verdict off when its dismissal came first", async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await forward('pull_request_review', review('submitted', 12, linus, 'approved', at(5)))
+  await vi.waitFor(async () => expect((await read())[0]!.labels['review.by']).toBe('linus'))
+  // grace asked for changes at :10, then it was dismissed: the dismissal came first.
+  await forward('pull_request_review', review('dismissed', 11, grace, 'changes_requested', at(10)))
+  await forward('pull_request_review', review('submitted', 11, grace, 'changes_requested', at(10)))
+  const [root, , late] = await landed(3)
+  expect(late!.text).toBe('changes requested by grace')
+  expect(root!.labels).toMatchObject({ review: 'approved', 'review.by': 'linus' })
+})
+
+it("opens the thread from a dismissal for a PR the board hasn't seen, and lands no verdict from the review after it", async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request_review', review('dismissed', 11, grace, 'approved', at(10)))
+  const [root] = await landed(1)
+  expect([root!.text, root!.author?.name]).toEqual([`PR #7: Cache the session\n${URL7}`, 'ada'])
+  expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'open' })
+  await forward('pull_request_review', review('submitted', 11, grace, 'approved', at(10)))
+  await landed(2)
+  expect((await read())[0]!.labels.review).toBeUndefined()
+})
+
 it("keeps a comment's newer text when two of its edits come in reverse, after its PR changed", async () => {
   const { forward, landed, read } = await setup()
   const comment = (body: string, updated: string) => ({ id: 501, body, user: grace, updated_at: updated })

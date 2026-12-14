@@ -3582,8 +3582,8 @@ the GitHub App's webhooks:
 | `issue.opened` | A root, labeled `issue=owner/repo#45` and `state=open` |
 | `issue.closed`, `issue.reopened` | A reply ("closed by ada", "reopened by ada"), and `state=closed` or `state=open` |
 | `comment` | A reply. This covers issue comments, PR comments, and inline review comments, whose `context` is `path:line` |
-| `review.submitted` | A reply such as "approved by ada", plus the review body. `approved` and `changes requested` set the `review` label |
-| `review.dismissed` | Unsets `review` |
+| `review.submitted` | A reply such as "approved by ada", plus the review body. `approved` and `changes requested` set `review`, `review.by` (the reviewer), and `review.id` (GitHub's review ID) |
+| `review.dismissed` | Unsets `review`, `review.by`, and `review.id` only while they're the dismissed review's, so a newer verdict stays. The root keeps the ID in `review.dismissed`, so a review whose dismissal came first lands no verdict. Only the latest verdict is kept: dismissing it leaves none |
 | `pr.closed` | A reply ("merged by julian" or "closed by julian"), and `state=merged` or `state=closed` |
 | `pr.labeled`, `pr.unlabeled`, `issue.labeled`, `issue.unlabeled` | Reconciles `tag.*` labels. No reply |
 | `pr.assigned`, `pr.unassigned`, `issue.assigned`, `issue.unassigned` | Reconciles `assignee.*` labels. No reply |
@@ -3593,7 +3593,7 @@ agents can watch GitHub without polling it:
 
 | Root | Labels |
 | --- | --- |
-| PR | `state=draft\|open\|merged\|closed`, `review=approved\|changes_requested` (set by the latest approving or change-requesting review), `head=<sha>` (the PR's latest commit, set when it opens, is ready, or reopens, and on every push) |
+| PR | `state=draft\|open\|merged\|closed`, `review=approved\|changes_requested` (set by the latest approving or change-requesting review, with `review.by=<login>` and `review.id=<GitHub's review ID>`), `head=<sha>` (the PR's latest commit, set when it opens, is ready, or reopens, and on every push) |
 | issue | `state=open\|closed` |
 | both | `tag.<label>=<name>` per GitHub label, `assignee.<login>=<login>` per assignee |
 

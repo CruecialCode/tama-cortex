@@ -131,27 +131,49 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
   }
   if (name === 'pull_request_review') {
     const pr = body.pull_request as Pull
-    const review = body.review as { state?: string; body?: string | null; submitted_at?: string | null }
-    // The verdict on the root is the latest review's, whatever the PR did since: it goes by when the review was submitted.
-    const part = review.submitted_at ? { part: { name: 'review', updated: review.submitted_at, keys: ['review'] } } : {}
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, ...aboutPull(pr), ...part }
-    if (action === 'dismissed')
-      return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'review.dismissed', labels: {}, unset: ['review'], reply: null, createRoot: false } }
-    if (action !== 'submitted') return null
+    const review = body.review as { id?: number; user?: User; state?: string; body?: string | null; submitted_at?: string | null }
     const state = String(review.state ?? '').toLowerCase()
     const verdict = state === 'approved' ? 'approved' : state === 'changes_requested' ? 'changes requested' : null
-    const text = [verdict ? `${verdict} by ${sender?.login ?? 'someone'}` : null, review.body || null].filter(Boolean).join('\n\n')
+    // The verdict on the root is the latest verdict's, whatever the PR did since: it goes by when its review was submitted,
+    // and it is that review's, by its ID, so dismissing an older review leaves it. A review with no verdict moves none.
+    const id = typeof review.id === 'number' ? String(review.id) : undefined
+    const keys = ['review', 'review.by']
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, ...aboutPull(pr) }
+    // A review opens the thread of a PR the board hasn't seen, as it was when reviewed; it moves none it has.
+    const defaults = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...(pr.head?.sha ? { head: pr.head.sha } : {}), state: pullState(pr) }
+    // A dismissal takes back the verdict only while it's still the dismissed review's. One that comes before its review
+    // opens the thread, so that the review, when it comes, finds it was dismissed.
+    if (action === 'dismissed')
+      return {
+        number: pr.number,
+        user: sender ?? {},
+        lifecycle: {
+          ...base,
+          // Without its review's ID, which GitHub always sends, a dismissal can't tell whose verdict is on the root: it takes back whichever is.
+          ...(id === undefined ? {} : { part: { name: 'review', updated: review.submitted_at ?? '', keys, id, dismissed: true as const } }),
+          type: 'review.dismissed',
+          labels: {},
+          defaults,
+          unset: keys,
+          reply: null,
+          createRoot: true,
+        },
+      }
+    if (action !== 'submitted') return null
+    const reviewer = review.user ?? sender
+    const text = [verdict ? `${verdict} by ${reviewer?.login ?? 'someone'}` : null, review.body || null].filter(Boolean).join('\n\n')
     if (!text) return null
     return {
       number: pr.number,
       user: sender ?? {},
       lifecycle: {
         ...base,
+        ...(verdict && review.submitted_at ? { part: { name: 'review', updated: review.submitted_at, keys: [...keys, 'review.id'], ...(id === undefined ? {} : { id }) } } : {}),
         type: 'review.submitted',
-        labels: verdict ? { review: state } : {},
-        // A review opens the thread of a PR the board hasn't seen, as it was when reviewed; it moves none it has.
-        defaults: { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...(pr.head?.sha ? { head: pr.head.sha } : {}), state: pullState(pr) },
-        unset: [],
+        labels: verdict ? { review: state, ...(reviewer?.login ? { 'review.by': reviewer.login } : {}) } : {},
+        defaults,
+        // A verdict replaces all of the last one's: who gave it and which review it was too, said or not.
+        unset: verdict ? ['review.by', 'review.id'] : [],
         reply: text,
         createRoot: true,
       },

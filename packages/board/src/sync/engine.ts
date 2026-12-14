@@ -874,8 +874,16 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           // An event that came after a newer one about the same thing leaves what that one wrote: the
           // PR's own labels and title go by `updated`, a part's (a review's verdict) by its own time.
           const fresh = newer(event.updated, root?.labels.updated)
-          const partFresh = event.part ? newer(event.part.updated, root?.labels[`updated.${event.part.name}`]) : true
-          const current = (key: string) => (event.part && (event.part.keys.includes(key) || key === `updated.${event.part.name}`) ? partFresh : fresh)
+          const partFresh = event.part ? partApplies(event.part, root?.labels ?? {}) : true
+          const current = (key: string) => {
+            if (!event.part) return fresh
+            const { name, keys } = event.part
+            // That a part was taken back is kept however late it came, so the part itself never lands after it.
+            if (key === `${name}.dismissed`) return true
+            return keys.includes(key) || key === `updated.${name}` || key === `${name}.id` ? partFresh : fresh
+          }
+          // A part taken back takes its ID with it.
+          const unsets = event.part?.dismissed ? [...event.unset, `${event.part.name}.id`] : event.unset
           // What the event says only in passing goes where the root has nothing under its key.
           const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event) }
           const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.rootAuthor ?? event.author, raw }) : null
@@ -885,7 +893,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           const stale = (key: string) => !(key in (overrides.labels ?? {})) && !current(key) && !(key in (event.defaults ?? {}) && !(key in (root?.labels ?? {})))
           const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value && !stale(key)))
           const unset = Object.keys(root?.labels ?? {}).filter(
-            (key) => !(key in desired) && !(key in (event.defaults ?? {})) && (overrides.unset?.includes(key) || ((event.unset.includes(key) || owned(key)) && current(key))),
+            (key) => !(key in desired) && !(key in (event.defaults ?? {})) && (overrides.unset?.includes(key) || ((unsets.includes(key) || owned(key)) && current(key))),
           )
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
@@ -1520,9 +1528,29 @@ function newer(at: string | undefined, than: string | undefined): boolean {
   return !(Date.parse(than) > Date.parse(at))
 }
 
-/** The times a lifecycle event's writes go by, as the root keeps them: `updated`, and its part's `updated.<name>`. */
+type Part = NonNullable<Extract<ExternalEvent, { kind: 'lifecycle' }>['part']>
+
+/**
+ * Whether a part's keys go on a root with these labels. One taken back goes only while the root's
+ * keys are still its own. Any other goes unless a newer part wrote them, or it was taken back first.
+ */
+function partApplies(part: Part, labels: Record<string, string>): boolean {
+  if (part.dismissed) return part.id !== undefined && labels[`${part.name}.id`] === part.id
+  if (part.id !== undefined && labels[`${part.name}.dismissed`] === part.id) return false
+  return newer(part.updated, labels[`updated.${part.name}`])
+}
+
+/**
+ * What a lifecycle event keeps on the root to judge later ones by: `updated`, its part's
+ * `updated.<name>` and `<name>.id`, or for a part taken back, `<name>.dismissed`.
+ */
 function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>): Record<string, string> {
-  return { ...(event.updated ? { updated: event.updated } : {}), ...(event.part ? { [`updated.${event.part.name}`]: event.part.updated } : {}) }
+  const part = event.part
+  const parts =
+    part === undefined ? {}
+    : part.dismissed ? (part.id === undefined ? {} : { [`${part.name}.dismissed`]: part.id })
+    : { [`updated.${part.name}`]: part.updated, ...(part.id === undefined ? {} : { [`${part.name}.id`]: part.id }) }
+  return { ...(event.updated ? { updated: event.updated } : {}), ...parts }
 }
 
 /** A lifecycle root's text: the title, its link, and what the PR or issue says. */
