@@ -842,11 +842,12 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         const origin = { thread: event.subthread ?? event.thread, message: event.message }
         // An edit or a delete older than the edit the message was last written from came late: what it says is gone.
         const updated = event.kind === 'reaction' ? undefined : event.updated
-        if (updated !== undefined && !newer(updated, (await messageOf(id))?.labels.updated)) return { root: rootId ?? null, message: id }
+        const known = updated === undefined ? undefined : await messageOf(id)
+        if (updated !== undefined && !newer(updated, known?.labels.updated)) return { root: rootId ?? null, message: id }
         if (rootId !== undefined) await setExtraLabels(author, rootId)
         if (event.kind === 'deleted') await call('syncImport', { op: 'delete', author, from: key, origin })
         else if (event.kind === 'edited') {
-          const stored = await messageOf(id)
+          const stored = known === undefined ? await messageOf(id) : known
           const text = clampText(withNotes(overrides.text ?? event.text, stored ? notesIn(stored.text) : []), (stored?.attachments.length ?? 0) > 0)
           const mentioned = event.mentioned?.length ? { mentioned: event.mentioned } : {}
           if (stored && !event.linksOnly && stored.text !== text) await screened(await call('syncImport', { op: 'edit', author, from: key, origin, text, source: from, ...mentioned }))
@@ -1510,7 +1511,6 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
 
 export type SyncEngine = ReturnType<typeof createSyncEngine>
 
-/** A lifecycle root's text: the title, its link, and what the PR or issue says. */
 /**
  * Whether a write from a platform event at `at` goes over one from `than`: not when `than` is
  * later. Either missing, or one that isn't a time, and it goes, as before there were times.
@@ -1525,6 +1525,7 @@ function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>): Record<
   return { ...(event.updated ? { updated: event.updated } : {}), ...(event.part ? { [`updated.${event.part.name}`]: event.part.updated } : {}) }
 }
 
+/** A lifecycle root's text: the title, its link, and what the PR or issue says. */
 function lifecycleText(event: { title: string; url: string | null; body?: string | null }): string {
   const head = event.url ? `${event.title}\n${event.url}` : event.title
   return event.body ? `${head}\n\n${event.body}` : head
