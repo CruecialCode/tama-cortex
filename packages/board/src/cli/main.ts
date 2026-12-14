@@ -297,6 +297,9 @@ function parse(argv: string[]) {
   current = { command: word, args: [] }
   const removed = removedCommand(word ?? '')
   if (removed) throw removed
+  // `tasks reply 42 --message ...`: a thread's command under tasks, which no task verb's options would make sense of.
+  const onThread = word === 'tasks' ? taskThreadCommand(args.slice(args.indexOf(word) + 1)) : undefined
+  if (onThread) throw onThread
   try {
     const table = optionsFor(word)
     const parsed = parseArgs({ args: markAttachmentId(args), allowPositionals: true, options: table }) as ReturnType<typeof parseAll>
@@ -2931,6 +2934,39 @@ async function claimFor(board: Board, claims: Claims, target: string | undefined
     next: [
       { instruction: 'Wait for one', argv: rerun('--wait', '10m') },
       { instruction: "Or see what's there", argv: [...cli(), 'tasks', target] },
+    ],
+  })
+}
+
+/** What a task's thread takes like any message's, by the command's own placeholders after the ID. */
+const THREAD_COMMANDS: Record<string, string[]> = {
+  reply: ['<TEXT>'],
+  read: [],
+  edit: ['<TEXT>'],
+  react: ['<EMOJI>'],
+  label: ['<KEY=VALUE>'],
+  delete: [],
+}
+
+/**
+ * `tasks reply 42`, or `tasks comment 42`: no task verb, but a command a task's thread takes as any
+ * thread does. It says the command that does it, with the ID given, instead of the task verbs' help.
+ */
+function taskThreadCommand(rest: string[]): Failed | undefined {
+  const [verb, ...after] = rest
+  if (verb === undefined || TASK_VERBS.has(verb)) return undefined
+  const other = Object.hasOwn(OTHER_NAMES, verb.toLowerCase()) ? OTHER_NAMES[verb.toLowerCase()]!.argv[0] : undefined
+  const command = Object.hasOwn(THREAD_COMMANDS, verb) ? verb : other
+  if (command === undefined || !Object.hasOwn(THREAD_COMMANDS, command)) return undefined
+  // A word after it is a task's ID, and with none, a lone word may be a channel's to list (`tasks label`), but not one that replies.
+  const given = after[0] !== undefined && !after[0].startsWith('-') ? after[0].replace(/^#/, '') : undefined
+  if (given === undefined && command !== 'reply') return undefined
+  const id = given ?? '<ID>'
+  return usage(`${verb} isn't a command for ${named()} tasks: a task is a thread, and ${command} works on it as on any thread.`, {
+    reason: 'unknown_command',
+    next: [
+      { instruction: command === 'reply' ? "Reply in the task's thread" : `Run ${command} on the task's thread`, argv: [...cli(), command, id, ...THREAD_COMMANDS[command]!] },
+      { instruction: 'See how to use it', argv: [...cli(), command, '--help'] },
     ],
   })
 }
