@@ -2,18 +2,19 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import { A2Error, idempotentId, reducer } from 'experimental-a2'
-import { consumer, createServer, type A2Scheduler, type ConsumerContext } from 'experimental-a2/server'
+import { appendTogether, consumer, createServer, type A2Scheduler, type ConsumerContext } from 'experimental-a2/server'
 import { boardContract, inboxContract, INBOXES_SESSION, inboxSession, SCHEDULES_SESSION, type InboxEvent } from '../contract/contract.ts'
 import { BOARD_SESSION, type BoardEvent, type BoardEvents } from '../contract/events.ts'
 import { createTrust } from './trust.ts'
+import { createRenames, StaleAccess } from './renames.ts'
 import { createSchemas } from './schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
-import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
+import { actorsReducer } from '../contract/reducers.ts'
 import { type Actor, type ActorsState, type ExternalCopy, type Message } from '../contract/folds.ts'
 import { actorAbove, importedHandle, isProfileName, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
-import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, TYPING_LEASE_S, type Discovery, type SourceEvent, type Me, type ScheduleView, type TypingView } from '../api/routes.ts'
+import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, routes, TYPING_LEASE_S, type Discovery, type SourceEvent, type Me, type ScheduleView, type TypingView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
@@ -34,7 +35,7 @@ import { compileWatcher, createWatchers, ID, registrantSession } from './watch.t
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
 import { createRegistry, storedPrincipal, type SyncEntrySpec } from './registry.ts'
 import { METHODS } from './routing.ts'
-import { authorizeMessage, authorizeOwn, authorizePost, blindText, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
+import { authorizeMessage, authorizeOwn, authorizePost, blindText, CONDITIONAL_TRIES, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRename, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
 import { SYNC_ACTOR, type WriteOrigin } from './origin.ts'
 import { derivedId, isKeyIdOf } from '../client/ids.ts'
 import { DroppedError, MIDDLEWARE_ACTOR } from './middleware.ts'
@@ -290,7 +291,7 @@ function build(options: A2Options, binding: BoardBinding) {
         ])
         const { before, after } = foldEvent(messages, actors, event)
         // A thread's sync is about its root, which came before it.
-        const about = event.type === 'thread.synced' ? ((await reads.ensure(event.index - 1, ctx.signal), await store.tables.byEventId(event.payload.thread)) ?? undefined) : after
+        const about = event.type === 'thread.synced' ? ((await reads.ensure(event.index - 1, ctx.signal), await reads.tables.byEventId(event.payload.thread)) ?? undefined) : after
         // A label change re-renders a copy only when the labels change what it shows: sync compares them.
         const shown = { ...eventView(event, about, actors, OWN_CODE), ...(event.type === 'labels.changed' && before ? { before: view(before, actors, OWN_CODE) } : {}) }
         await delivering.run(ctx as ConsumerContext<BoardEvents>, () => binding.run(SYNC, shown, { trigger: ctx.event.id, attempt: ctx.attempt }))
@@ -306,8 +307,25 @@ function build(options: A2Options, binding: BoardBinding) {
     consumers,
   })
   const session = server.session(BOARD_SESSION)
-  const reads = createReads(store.tables, session, projection)
-  const writes: WriteContext = { session, reads }
+  // What this instance has seen of the board's renames: the tables and each caller's access are held to it.
+  const renames = createRenames()
+  const reads = createReads(store.tables, session, projection, renames)
+  const writes: WriteContext = {
+    session,
+    reads,
+    // The board's grants, made below, are a session of their own in the same log: a rename moves
+    // the channel and its grants' lines in one write to both.
+    grants: {
+      rename: async (identity, rename, index, events) => {
+        // The rename is its batch's last event, and a batch takes the indexes right after the head.
+        const at = index + events.length
+        const lines = await access.renameLines(identity, rename, at)
+        const [, rows] = await appendTogether(lines, { server, sessionId: BOARD_SESSION, ifLastIndex: index, events })
+        renames.saw(at)
+        return rows
+      },
+    },
+  }
 
   /** Sync's inbound: each platform event board()'s sync pushed here, one platform thread at a time. */
   const inbound = consumer({
@@ -332,6 +350,7 @@ function build(options: A2Options, binding: BoardBinding) {
     explain: (principal, channel) => binding.explain(principal, channel),
     team: async () => (await binding.project()).teamId,
     logins: () => binding.logins,
+    renames,
   })
   // The schema registry, in a session of its own beside the board's.
   const schemaRegistry = createSchemas({ store: log })
@@ -364,8 +383,8 @@ function build(options: A2Options, binding: BoardBinding) {
    */
   async function readable(filter: MessageFilter, access: Access): Promise<{ filter: MessageFilter; through: number }> {
     if (access.readsAll) return { filter, through: Number.POSITIVE_INFINITY }
-    const { state, index } = await session.state(channelsReducer)
-    return { filter: readableFilter(filter, Object.keys(state), access), through: index }
+    const { state, index } = await reads.channels()
+    return { filter: readableFilter(filter, Object.keys(state.byPath), access), through: index }
   }
 
   /** Who `access` sees, as last worked out, and where the tables stood then: asked again there, it's the same answer. */
@@ -549,9 +568,9 @@ function build(options: A2Options, binding: BoardBinding) {
     follows: async (caller, query, signal) => inbox.follows(await identityOf(caller), query, signal),
     async channels(caller, { prefix, after, limit = CHANNELS_LIMIT_DEFAULT }) {
       const { principal } = (await identityOf(caller))
-      const { state, index } = await session.state(channelsReducer)
+      const { state, index } = await reads.channels()
       // By path, and a page after the last path of the one before it.
-      const listed = Object.values(state)
+      const listed = Object.values(state.byPath)
         .filter((channel) => principal.access.readable(channel.path) && (prefix === undefined || channel.path.startsWith(prefix)) && (after === undefined || channel.path > after))
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       const channels = listed.slice(0, limit)
@@ -559,6 +578,9 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async createChannel(caller, { path }) {
       return writeChannel(writes, { identity: await identityOf(caller), path })
+    },
+    async renameChannel(caller, { from, to }) {
+      return writeRename(writes, { identity: await identityOf(caller), from, to })
     },
     async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
       const { principal, actor } = (await identityOf(caller))
@@ -868,12 +890,12 @@ function build(options: A2Options, binding: BoardBinding) {
       ownWatchers(principal)
       if (!(await registry.state()).byOwner[principal.id]) throw notFound('this token has no watchers registered here', 'no_registration')
       const queue = queueOf(principal.id) as unknown as QueueSession
-      const pulling = { access: principal.access, limit: query.limit ?? 10 }
+      const pulling = { access: principal.access, limit: query.limit ?? 10, channelsNow: (ids: readonly number[]) => reads.channelsNow(ids, signal) }
       const deadline = Date.now() + (query.wait ?? 0) * 1000
       for (let pause = 100; ; pause = Math.min(pause * 2, 1000)) {
         const matches = await pull(queue, { ...pulling, now: Date.now() })
         if (matches.length > 0) {
-          // Each was made for what its registrant could read when it matched: its links show what it may read now.
+          // Each was made for what its registrant could read when it matched: it comes where its message is now, and its links show what it may read now.
           const reader = await reads.readerOf(principal.access, matches.flatMap((match) => viewLinkedIds(match.event)))
           return { matches: matches.map((match) => ({ ...match, event: viewedBy(match.event, reader) })) }
         }
@@ -919,7 +941,11 @@ function build(options: A2Options, binding: BoardBinding) {
       const until = Date.now() + (wait ?? 0) * 1000
       for (;;) {
         const now = whoTypes.list()
-        const typing = now.typing.filter((one) => principal.access.readable(one.channel) && typingIn(channel, one.channel))
+        // Each where its thread is now: a rename since they started moved the thread, and who reads it is asked of that path.
+        const placed = await reads.channelsNow(now.typing.map((one) => messageAt(one.thread)), signal)
+        const typing = now.typing
+          .map((one) => ({ ...one, channel: placed.get(messageAt(one.thread)) ?? one.channel }))
+          .filter((one) => principal.access.readable(one.channel) && typingIn(channel, one.channel))
         const cursor = await typingCursor(typing)
         const left = until - Date.now()
         // Held only while the caller has this very list: one it doesn't have is answered at once.
@@ -948,7 +974,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const message = await reads.message(messageAt(id), signal)
       if (!message || !principal.access.readable(message.channel)) throw notFound(`message not found: #${id}`, 'message_not_found')
       await reads.ensure(undefined, signal)
-      const { tables } = store
+      const { tables } = reads
       const [thread, copies] = await Promise.all([tables.syncOf(message.thread), tables.copiesOf([message.id])])
       const mine = copies.get(message.id) ?? {}
       const targets = await Promise.all(
@@ -976,7 +1002,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const read = binding.locate(url)
       if (read.length === 0) throw missing()
       await reads.ensure(undefined, signal)
-      const { tables } = store
+      const { tables } = reads
       // Any sync of that platform may have synced it, each under its own key: this board's, and those registered here.
       const registered = Object.values((await registry.state()).byOwner).flatMap((registration) => registration.sync)
       const keysOf = (platform: string) => new Set([...binding.sync, ...registered].filter((entry) => entry.platform === platform).map((entry) => entry.key))
@@ -1117,14 +1143,14 @@ function build(options: A2Options, binding: BoardBinding) {
     async syncThread(caller, { thread }) {
       const { principal } = (await needSync(caller, 'look up a sync'))
       await reads.ensure()
-      const synced = await store.tables.syncOf(thread)
+      const synced = await reads.tables.syncOf(thread)
       if (!synced || !principal.access.can('sync', synced.channel)) throw notFound(`no thread ${thread} on this board`, 'thread_not_found')
       return { thread, root: ref(synced.root), channel: synced.channel, targets: [...synced.targets], external: { ...synced.external } }
     },
 
     async syncFind(caller, query, signal) {
       const { principal } = (await needSync(caller, 'look up a sync'))
-      const { tables } = store
+      const { tables } = reads
       let thread: string | null = null
       let message: string | null = null
       if (query.post !== undefined) {
@@ -1157,8 +1183,8 @@ function build(options: A2Options, binding: BoardBinding) {
       // Only the messages the caller may sync, which for one that syncs everywhere is all of them.
       const everywhere = principal.access.everywhere('sync')
       const [copies, messages] = await Promise.all([
-        store.tables.copiesOf(ids),
-        everywhere ? null : store.tables.messagesAt(ids, await store.tables.position()),
+        reads.tables.copiesOf(ids),
+        everywhere ? null : reads.tables.messagesAt(ids, await reads.tables.position()),
       ])
       // And of those, only its own sync's copies: a sync changes what it posted, never another's
       // under a key they share, whose platform app it isn't.
@@ -1373,11 +1399,11 @@ function build(options: A2Options, binding: BoardBinding) {
     if (origin.subthread != null && !origin.subthread.startsWith(`${origin.thread}:`))
       throw badRequest(`an import's subthread is in its thread: ${origin.subthread} isn't in ${origin.thread}`)
     await reads.ensure()
-    const owner = await store.tables.threadOf(origin.thread)
+    const owner = await reads.tables.threadOf(origin.thread)
     if (owner !== null && owner !== thread) throw new HttpError(409, 'already_synced', `${origin.thread} is already synced with another thread`)
     if (owner === null && thread !== null) throw new HttpError(409, 'not_synced', `${origin.thread} isn't synced with this thread`)
     const exact = origin.subthread ?? origin.thread
-    if ((await store.tables.messageOf(exact, origin.message)) !== null)
+    if ((await reads.tables.messageOf(exact, origin.message)) !== null)
       throw new HttpError(409, 'already_synced', `${origin.message} in ${exact} is already on the board`)
   }
 
@@ -1390,22 +1416,22 @@ function build(options: A2Options, binding: BoardBinding) {
     const key = target.slice(0, target.indexOf(':'))
     if (!(await entriesOf(caller, principal)).some((entry) => entry.key === key)) throw forbidden(`this token doesn't sync ${key} here: its board registers its sync entries`)
     await reads.ensure()
-    if (!(await store.tables.syncOf(message.thread))?.targets.includes(target))
+    if (!(await reads.tables.syncOf(message.thread))?.targets.includes(target))
       throw badRequest(`#${message.id}'s thread doesn't sync with ${target}`, 'not_a_target')
     if (!external) return
     if (!external.thread.startsWith(`${key}:`)) throw badRequest(`a delivery to ${target} lands under ${key}, not in ${external.thread}`)
-    const owner = await store.tables.threadOf(external.thread)
+    const owner = await reads.tables.threadOf(external.thread)
     if (owner !== null && owner !== message.thread) throw new HttpError(409, 'already_synced', `${external.thread} is already synced with another thread`)
-    const copy = await store.tables.messageOf(external.thread, external.message)
+    const copy = await reads.tables.messageOf(external.thread, external.message)
     if (copy !== null && copy !== message.id) throw new HttpError(409, 'already_synced', `${external.message} in ${external.thread} is another board message's`)
   }
 
   /** The board message an import changes: a platform message, or the root of the thread a platform thread belongs to. */
   async function locate(origin: { thread: string; message?: string | undefined }): Promise<number | null> {
     await reads.ensure()
-    if (origin.message !== undefined) return store.tables.messageOf(origin.thread, origin.message)
-    const thread = await store.tables.threadOf(origin.thread)
-    return thread === null ? null : ((await store.tables.syncOf(thread))?.root ?? null)
+    if (origin.message !== undefined) return reads.tables.messageOf(origin.thread, origin.message)
+    const thread = await reads.tables.threadOf(origin.thread)
+    return thread === null ? null : ((await reads.tables.syncOf(thread))?.root ?? null)
   }
 
   /**
@@ -1464,10 +1490,44 @@ function build(options: A2Options, binding: BoardBinding) {
     opened.add(channel)
   }
 
+  /**
+   * Runs a caller's `call` with an access that's of one moment with what it reads (`renames`).
+   *
+   * It runs again, with what its caller may do now, when its access turned out older than a
+   * rename the board has seen: asked about a channel after one (`StaleAccess`), or, for a read,
+   * older by the time it answered, since it may have listed its channels before the rename and
+   * read them after. What the run before found is dropped: it may pair where a message is now
+   * with the grants from before its channel moved. A write runs again only while it has written
+   * nothing, and once it has, it's answered as it stands. Each run after the first takes a
+   * rename that landed since, so it gives up, as a conditional write does, only on a board
+   * renamed again and again meanwhile.
+   */
+  async function agreed<T>(reading: boolean, caller: Caller, call: (caller: Caller) => Promise<T>): Promise<T> {
+    // The deployment's own code is held to no grant, and its write is still one of its own.
+    if (!('identity' in caller)) return reading ? call(caller) : renames.apart(() => call(caller))
+    const { identity } = caller
+    const as = (access: Access): Caller => ({ ...caller, identity: { ...identity, principal: { ...identity.principal, access } } })
+    for (let access = identity.principal.access, tries = 1; ; tries++) {
+      try {
+        const answered = await (reading ? call(as(access)) : renames.writing(access, (holding) => call(as(holding))))
+        // A read that asked about a channel before the rename it then read past is read again too.
+        if (!reading || !renames.stale(access)) return answered
+      } catch (error) {
+        if (!(error instanceof StaleAccess)) throw error
+      }
+      if (tries === CONDITIONAL_TRIES) throw new HttpError(503, 'unavailable', 'the board kept renaming channels while it answered: try again')
+      // What the caller may do now: a 403 once it's nothing.
+      const now = await binding.accessNow(identity.principal)
+      if (!now) throw forbidden("this token can't use this board")
+      access = now
+    }
+  }
+
   // The inbox's second and the watchers' last, where tests and tools look for them.
   const servers = [server, inboxServer, schedules.server, registry.server, tasks.server, inbox.server, watchers.server]
   return {
     methods,
+    agreed,
     schedules,
     trust: access.trust,
     /** The scheduler's callback, for every A2 server behind the board. */
@@ -1505,7 +1565,21 @@ export function a2(options: A2Options) {
     return ran
   }
   const methods = Object.fromEntries(
-    METHODS.map((name) => [name, async (caller: Caller, input: never, signal: AbortSignal) => ((await ready()).methods[name] as (...args: unknown[]) => unknown)(caller, input, signal)]),
+    METHODS.map((name) => [
+      name,
+      async (caller: Caller, input: never, signal: AbortSignal) => {
+        const ran = await ready()
+        const method = ran.methods[name] as (...args: unknown[]) => Promise<unknown>
+        const asked = input as { wait?: number } | undefined
+        let again = false
+        return ran.agreed(routes[name].method === 'GET', caller, (as) => {
+          // What runs again answers what's there and doesn't wait again: whoever waits asks once more, as after a wait that brought nothing.
+          const now = again && asked?.wait ? { ...asked, wait: 0 } : asked
+          again = true
+          return method(as, now, signal)
+        })
+      },
+    ]),
   ) as unknown as ProtocolMethods
   const backend = {
     ...methods,
@@ -1516,6 +1590,8 @@ export function a2(options: A2Options) {
     // Its grants, in its log: board() checks requests against them.
     trust: {
       grants: async () => (await ready()).trust.grants(),
+      // Decided right after `grants` answered, so it's built.
+      decided: (access, grants) => now().trust.decided!(access, grants),
     } satisfies Trust,
     bind(given: BoardBinding) {
       if (binding) throw new Error('this backend already serves a board: create one per board()')

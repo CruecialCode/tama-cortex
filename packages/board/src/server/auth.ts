@@ -487,6 +487,8 @@ export function createAuthority(options: {
   project: () => Promise<{ id: string | null; teamId: string | null }>
   /** The grants the board keeps, as they are now. Null where it keeps none: there, people may do everything. */
   grants?: (() => Promise<readonly StoredGrant[]>) | null
+  /** `Trust`'s `decided`: the access to hand on for one decided from grants `grants` answered. */
+  decided?: ((access: Access, grants: readonly StoredGrant[]) => Access) | null
 }) {
   /** What `grantAccess` decides `principal` from: the grants of `snapshot`, when given, or as they are now. Null facts for one no grant names. */
   async function factsFor(principal: Known, facts: TokenFacts | null, team: string | null, snapshot?: readonly StoredGrant[], every = false): Promise<{ grants: readonly StoredGrant[]; facts: GrantFacts<StoredGrant> | null }> {
@@ -568,7 +570,7 @@ export function createAuthority(options: {
     if ('fixed' in resolved) return scope === undefined ? resolved.fixed : resolved.fixed.narrow(scope)
     const decided = grantAccess({ ...resolved.facts, ...(scope !== undefined ? { can: scope } : {}) })
     if (!decided) throw forbidden("this token can't use this board")
-    return decided.caller
+    return options.decided ? options.decided(decided.caller, resolved.facts.grants) : decided.caller
   }
 
   /** What `grant` says, or null once it's nothing. */

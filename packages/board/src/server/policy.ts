@@ -92,7 +92,12 @@ export function createPolicy(options: PolicyOptions, keeps: boolean, serving: ((
 
   // What callers may do: requests, and stored principals. A board whose verifier is the built-in one
   // alone takes no host's principals.
-  const authority = createAuthority({ project, hosts: options.authenticate !== undefined && !verifiesTokens(options.authenticate), grants })
+  const authority = createAuthority({
+    project,
+    hosts: options.authenticate !== undefined && !verifiesTokens(options.authenticate),
+    grants,
+    decided: trust?.decided ? (access, from) => trust.decided!(access, from) : null,
+  })
   /** One for every request, so a verifier keeps what it built: its issuers change only when grants name new ones. */
   const context: { project: AuthenticateContext['project']; issuers: readonly string[]; audiences: ReadonlyMap<string, readonly string[]> } = { project, issuers: [], audiences: new Map() }
 
