@@ -234,8 +234,9 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
         id: z.string().max(64).optional(),
         /**
          * The part `id` is taken back, as a dismissed review is: its keys and `<name>.id` are unset only
-         * while the root's `<name>.id` is still `id`, so a newer part's stay. The root keeps `id` in
-         * `<name>.dismissed`, so the part, should it come after, writes nothing.
+         * while the root's `<name>.id` is still `id`, so a newer part's stay. The root adds `id` to
+         * `<name>.dismissed` (space-separated, newest last, the oldest dropped to fit a label value), so the
+         * part, should it come after, writes nothing.
          */
         dismissed: z.literal(true).optional(),
       })

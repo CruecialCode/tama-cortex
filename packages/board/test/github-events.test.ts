@@ -323,6 +323,21 @@ it("keeps a review's verdict off when its dismissal came first", async () => {
   expect(root!.labels).toMatchObject({ review: 'approved', 'review.by': 'linus' })
 })
 
+it('lands no verdict from either of two reviews whose dismissals both came first', async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await landed(1)
+  // grace approved at :10 and linus at :20, both were dismissed, and the dismissals came first.
+  await forward('pull_request_review', review('dismissed', 11, grace, 'approved', at(10)))
+  await forward('pull_request_review', review('dismissed', 12, linus, 'approved', at(20)))
+  await forward('pull_request_review', review('submitted', 11, grace, 'approved', at(10)))
+  await landed(2)
+  expect((await read())[0]!.labels.review).toBeUndefined()
+  await forward('pull_request_review', review('submitted', 12, linus, 'approved', at(20)))
+  await landed(3)
+  expect((await read())[0]!.labels.review).toBeUndefined()
+})
+
 it("lands an approval that comes after a newer review with no verdict", async () => {
   const { forward, landed, read } = await setup()
   await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })

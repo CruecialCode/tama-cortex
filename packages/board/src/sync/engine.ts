@@ -128,17 +128,21 @@ const NEVER = new AbortController().signal
  */
 const EARLY_DELETES_LABEL = 'sync.deleted'
 /** Vercel's API holds a label value to 256 bytes: the oldest IDs make room for a new one. */
-const EARLY_DELETES_BYTES_MAX = 256
+const ID_SET_BYTES_MAX = 256
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).length
 
-/** The label's value with `id` added, or null when `id` can't be one of its words. */
-function withEarlyDelete(value: string | undefined, id: string): string | null {
-  if (id === '' || /[\s\p{Cc}]/u.test(id) || utf8Bytes(id) > EARLY_DELETES_BYTES_MAX) return null
+/**
+ * A label that holds a set of platform IDs (`sync.deleted`, `review.dismissed`), newest last, space-separated, with
+ * `id` added: the oldest go to keep it in a label value. Null when `id` can't be one of its words.
+ */
+function withId(value: string | undefined, id: string): string | null {
+  if (id === '' || /[\s\p{Cc}]/u.test(id) || utf8Bytes(id) > ID_SET_BYTES_MAX) return null
   const ids = [...(value ?? '').split(' ').filter((held) => held !== '' && held !== id), id]
-  while (utf8Bytes(ids.join(' ')) > EARLY_DELETES_BYTES_MAX) ids.shift()
+  while (utf8Bytes(ids.join(' ')) > ID_SET_BYTES_MAX) ids.shift()
   return ids.join(' ')
 }
-const deletedEarly = (labels: Record<string, string>, id: string) => (labels[EARLY_DELETES_LABEL] ?? '').split(' ').includes(id)
+const holdsId = (value: string | undefined, id: string) => (value ?? '').split(' ').includes(id)
+const deletedEarly = (labels: Record<string, string>, id: string) => holdsId(labels[EARLY_DELETES_LABEL], id)
 
 const jsonSafe = (value: unknown): unknown => {
   try {
@@ -880,7 +884,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
             try {
               const re = rootId ?? (await fetchedRoot())
               if (re === null) return { root: null, message: null }
-              const value = withEarlyDelete((await messageOf(re))?.labels[EARLY_DELETES_LABEL], event.message)
+              const value = withId((await messageOf(re))?.labels[EARLY_DELETES_LABEL], event.message)
               if (value !== null) await setLabels(author, { [EARLY_DELETES_LABEL]: value }, [])
               return { root: re, message: null }
             } catch (error) {
@@ -958,7 +962,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           // A part taken back takes its ID with it.
           const unsets = event.part?.dismissed ? [...event.unset, `${event.part.name}.id`] : event.unset
           // What the event says only in passing goes where the root has nothing under its key.
-          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event, createdHere) }
+          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event, root?.labels ?? {}, createdHere) }
           const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.rootAuthor ?? event.author, raw }) : null
           const desired = labels(draft?.labels ?? filled)
           const owned = (key: string) => event.owns?.some((prefix) => key.startsWith(prefix)) ?? false
@@ -981,7 +985,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           return { root: rootId, message: createdHere ? rootId : null }
         }
         if (!event.createRoot) return { root: null, message: null }
-        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels, ...clocksOf(event, true) }, author: event.rootAuthor ?? event.author, raw })
+        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels, ...clocksOf(event, {}, true) }, author: event.rootAuthor ?? event.author, raw })
         const root = await post({
           author: event.rootAuthor ?? event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
           origin: { channel: event.channel, thread: event.thread, subthread: null, message: `lifecycle:${meta.id}`, context: null },
@@ -1610,21 +1614,22 @@ type Part = NonNullable<Extract<ExternalEvent, { kind: 'lifecycle' }>['part']>
  */
 function partApplies(part: Part, labels: Record<string, string>): boolean {
   if (part.dismissed) return part.id !== undefined && labels[`${part.name}.id`] === part.id
-  if (part.id !== undefined && labels[`${part.name}.dismissed`] === part.id) return false
+  if (part.id !== undefined && holdsId(labels[`${part.name}.dismissed`], part.id)) return false
   return newer(part.updated, labels[`updated.${part.name}`])
 }
 
 /**
- * What a lifecycle event keeps on the root to judge later ones by: `updated`; `updated.title` when it
- * renames the root or makes it (`making`), which says its title too; its part's `updated.<name>` and
- * `<name>.id`, or for a part taken back, `<name>.dismissed`. An event that carries only part of its
- * thread keeps neither time.
+ * What a lifecycle event keeps on a root with `labels` to judge later ones by: `updated`; `updated.title`
+ * when it renames the root or makes it (`making`), which says its title too; its part's `updated.<name>`
+ * and `<name>.id`, or for a part taken back, its ID added to `<name>.dismissed`, which holds every one
+ * taken back that fits. An event that carries only part of its thread keeps neither time.
  */
-function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>, making = false): Record<string, string> {
+function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>, labels: Record<string, string>, making = false): Record<string, string> {
   const part = event.part
+  const dismissed = part?.dismissed && part.id !== undefined ? withId(labels[`${part.name}.dismissed`], part.id) : null
   const parts =
     part === undefined ? {}
-    : part.dismissed ? (part.id === undefined ? {} : { [`${part.name}.dismissed`]: part.id })
+    : part.dismissed ? (dismissed === null ? {} : { [`${part.name}.dismissed`]: dismissed })
     : { [`updated.${part.name}`]: part.updated, ...(part.id === undefined ? {} : { [`${part.name}.id`]: part.id }) }
   const whole = event.updated && !event.partial ? event.updated : undefined
   return { ...(whole ? { updated: whole } : {}), ...(whole && (event.retitled || making) ? { 'updated.title': whole } : {}), ...parts }
