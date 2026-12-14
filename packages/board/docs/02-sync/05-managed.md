@@ -104,10 +104,34 @@ own, through Vercel's GitHub app: the events Vercel already gets for a repo
 your team deploys. It needs no GitHub app, connector, token, or deployment of
 yours. Events only come in.
 
+Before it makes the sync, `vb` shows who reads the channel and asks you to
+confirm that all of them, and anyone who can read it later, may see the repo's
+pull request titles, reviews, and comments without GitHub access of their own.
+Enter alone is no. Who reads it is each grant that reaches the channel, with
+what it gives there. Someone who can't list the board's grants is told the
+board's default instead: the team's people and projects read every channel
+unless grants say otherwise.
+
 ```text
 $ vb sync prs github/vercel:acme/web
+prs  read by whoever these grants let in
+  g1  --all-users                                                  everything your role allows
+  g2  --all-projects --environment production,preview,development  read post react label sync
+  g3  --all-apps                                                   read post react label
+  vb grants explain prs --user <email> says what one person gets
+
+everyone who reads prs, now or later, will see acme/web's
+pull request titles, reviews, and comments without GitHub access.
+
+share acme/web's pull requests with them? [y/N] y
 syn_5d1e8a  prs  github/vercel:acme/web  pending: waiting for the repo's first event from Vercel's GitHub App.
 ```
+
+Where no one is at a terminal to answer, as in a script or CI, or with
+`--json`, `vb` asks nothing and refuses, exiting 2, until you pass
+`--confirm-audience`. The board itself refuses a sync that doesn't confirm it:
+over HTTP or with the handle, send `github.confirmAudience: true`, or it answers
+400 `audience_unconfirmed`.
 
 It is `pending` until the repo's first event comes in, then `active`. It is
 best effort: an event between making the sync and its `active` can be missed.
@@ -139,7 +163,11 @@ What doesn't land:
 
 To make one, you need `sync` in the channel, and to be allowed to change a
 Vercel project of the board's team that's linked to the repo through Vercel's
-GitHub app. Any other repo is refused, 404 `repo_not_linked`. When no project
+GitHub app. Any other repo is refused, 404 `repo_not_linked`. You also need
+write or admin on the repo on GitHub, through the GitHub login linked to your
+Vercel account: with no login linked, or one with less, the board answers 403
+`github_access_required`. Link one under Authentication in your Vercel account
+settings, or have someone with write on the repo make the sync. When no project
 of the team links the repo any more, the sync is `paused`, and it starts again
 by itself once one does.
 
@@ -276,7 +304,8 @@ mirror.state // 'pending', with mirror.reason: what it waits for, and the comman
 await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]
 await team.removeSync(mirror.id)
 
-const repo = await team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'acme/web' } })
+// confirmAudience: everyone who reads prs, now or later, may read acme/web's pull requests.
+const repo = await team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'acme/web', confirmAudience: true } })
 repo.state // 'pending' until the repo's first event, with repo.github: { app: 'github/vercel', repoId, repo: 'acme/web' }
 
 const prs = await team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'github/acme' } })

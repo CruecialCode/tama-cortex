@@ -1440,7 +1440,7 @@ See [Sync](../02-sync/01-overview.md).
 
 ```text
 vb sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]
-vb sync <channel> github/vercel:<owner>/<repo>
+vb sync <channel> github/vercel:<owner>/<repo> [--confirm-audience]
 vb sync <channel> <connector> [--raw]
 vb sync remove <sync>
 ```
@@ -1456,7 +1456,13 @@ the sync's reason gives. `slack/vercel` names the app as a connector is named:
 it is the one the board takes so far, and a sync is listed with the app it
 goes through. Or the source is `github/vercel:owner/repo`, which lands a
 repo's pull requests in the channel, each a thread, through Vercel's GitHub
-app. `github/vercel` alone names no repo and is refused. Or the source is a
+app. `github/vercel` alone names no repo and is refused. Before it makes the
+sync, it shows who reads the channel and asks you to confirm that they, and
+anyone who can read it later, may see the repo's pull requests without GitHub
+access: Enter alone is no. With no one at a terminal to answer, or with
+`--json`, it refuses (exit 2) unless you pass `--confirm-audience`. It takes
+write or admin on the repo through the GitHub login linked to your Vercel
+account. Or the source is a
 Vercel Connect connector, as Connect names it
 (`jira/acme`) or by its ID: what its service sends lands in the channel as the
 service's default says. GitHub, Jira, and Linear have one, a thread for each
@@ -1472,7 +1478,7 @@ $ vb syncs alerts
 syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
 $ vb sync remove syn_9c2f7b
 removed syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
-$ vb sync prs github/vercel:acme/web
+$ vb sync prs github/vercel:acme/web --confirm-audience
 syn_5d1e8a  prs  github/vercel:acme/web  pending: waiting for the repo's first event from Vercel's GitHub App.
 $ vb sync issues jira/acme
 syncing syn_4f9a2c  issues  jira/acme
