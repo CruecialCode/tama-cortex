@@ -174,6 +174,7 @@ function keyedText(key: string, platform: string, text: string): string {
 function keyedEvent(key: string, platform: string, event: ExternalEvent): ExternalEvent {
   if (!('author' in event)) return event
   const author = { ...event.author, id: keyedId(key, platform, event.author.id) }
+  if (event.kind === 'lifecycle' && event.rootAuthor) return { ...event, author, rootAuthor: { ...event.rootAuthor, id: keyedId(key, platform, event.rootAuthor.id) } }
   if ((event.kind !== 'message' && event.kind !== 'edited') || key === platform) return { ...event, author } as ExternalEvent
   return {
     ...event,
@@ -651,7 +652,9 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     if (said.thread !== received.event.thread) throw new Error(`${platform.platform} completed an event into another thread`)
     // Its author is the key's user, whatever the provider named them, events queued before included.
     const keyed = keyedEvent(key, platform.platform, said)
-    const item = { ...received, event: ('author' in keyed ? { ...keyed, author: await withPerson(key, keyed.author) } : keyed) as ExternalEvent }
+    const persons = 'author' in keyed ? { author: await withPerson(key, keyed.author) } : {}
+    if (keyed.kind === 'lifecycle' && keyed.rootAuthor) Object.assign(persons, { rootAuthor: await withPerson(key, keyed.rootAuthor) })
+    const item = { ...received, event: { ...keyed, ...persons } as ExternalEvent }
     const { event, raw } = item
     const linked = found.thread ?? undefined
     if (event.kind === 'message') {
@@ -837,6 +840,9 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         if (id === null) return { root: rootId ?? null, message: null }
         const author: ExternalAuthor = 'author' in event ? event.author : { id: `${key}:system`, handle: platform.platform, name: platform.platform, avatar: null, isBot: true }
         const origin = { thread: event.subthread ?? event.thread, message: event.message }
+        // An edit or a delete older than the edit the message was last written from came late: what it says is gone.
+        const updated = event.kind === 'reaction' ? undefined : event.updated
+        if (updated !== undefined && !newer(updated, (await messageOf(id))?.labels.updated)) return { root: rootId ?? null, message: id }
         if (rootId !== undefined) await setExtraLabels(author, rootId)
         if (event.kind === 'deleted') await call('syncImport', { op: 'delete', author, from: key, origin })
         else if (event.kind === 'edited') {
@@ -846,6 +852,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           if (stored && !event.linksOnly && stored.text !== text) await screened(await call('syncImport', { op: 'edit', author, from: key, origin, text, source: from, ...mentioned }))
           const links = stored ? await resolveLinks(platform, event.links ?? [], origin, stored.channel, stored.attachments.length, stored.links) : []
           if (stored && !sameLinks(links, stored.links)) await call('syncImport', { op: 'links', author, from: key, origin, links: sentLinks(links) })
+          if (stored && updated !== undefined && stored.labels.updated !== updated) await call('syncImport', { op: 'labels', author, from: key, origin, set: { updated } })
         } else {
           if (platform.singleReaction) {
             const emoji = canonicalEmoji(event.emoji)
@@ -863,17 +870,26 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         if (rootId !== undefined) {
           const root = await messageOf(rootId)
           const createdHere = root?.origin?.message === `lifecycle:${meta.id}`
+          // An event that came after a newer one about the same thing leaves what that one wrote: the
+          // PR's own labels and title go by `updated`, a part's (a review's verdict) by its own time.
+          const fresh = newer(event.updated, root?.labels.updated)
+          const partFresh = event.part ? newer(event.part.updated, root?.labels[`updated.${event.part.name}`]) : true
+          const current = (key: string) => (event.part && (event.part.keys.includes(key) || key === `updated.${event.part.name}`) ? partFresh : fresh)
           // What the event says only in passing goes where the root has nothing under its key.
-          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels }
-          const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.author, raw }) : null
+          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event) }
+          const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.rootAuthor ?? event.author, raw }) : null
           const desired = labels(draft?.labels ?? filled)
           const owned = (key: string) => event.owns?.some((prefix) => key.startsWith(prefix)) ?? false
-          const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value))
-          const unset = Object.keys(root?.labels ?? {}).filter((key) => !(key in desired) && !(key in (event.defaults ?? {})) && (event.unset.includes(key) || overrides.unset?.includes(key) || owned(key)))
+          // Only what the event itself says can be stale: a sync function's own labels always go.
+          const stale = (key: string) => !(key in (overrides.labels ?? {})) && !current(key) && !(key in (event.defaults ?? {}) && !(key in (root?.labels ?? {})))
+          const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value && !stale(key)))
+          const unset = Object.keys(root?.labels ?? {}).filter(
+            (key) => !(key in desired) && !(key in (event.defaults ?? {})) && (overrides.unset?.includes(key) || ((event.unset.includes(key) || owned(key)) && current(key))),
+          )
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
           // a root another thread made, which this one joined, keeps its own.
-          if (event.retitled && root && !root.deleted && root.from === key && root.origin?.thread === event.thread) {
+          if (event.retitled && fresh && root && !root.deleted && root.from === key && root.origin?.thread === event.thread) {
             const text = clampText(overrides.text ?? rootDraft({ text: lifecycleText(event), labels: root.labels, author: event.author, raw }).text)
             if (root.text !== text)
               await screened(await call('syncImport', { op: 'edit', author: event.author, from: key, origin: { thread: root.origin.thread, message: root.origin.message }, text }))
@@ -882,9 +898,9 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           return { root: rootId, message: createdHere ? rootId : null }
         }
         if (!event.createRoot) return { root: null, message: null }
-        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels }, author: event.author, raw })
+        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels, ...clocksOf(event) }, author: event.rootAuthor ?? event.author, raw })
         const root = await post({
-          author: event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
+          author: event.rootAuthor ?? event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
           origin: { channel: event.channel, thread: event.thread, subthread: null, message: `lifecycle:${meta.id}`, context: null },
           id: await writeId(0),
         })
@@ -1495,6 +1511,20 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
 export type SyncEngine = ReturnType<typeof createSyncEngine>
 
 /** A lifecycle root's text: the title, its link, and what the PR or issue says. */
+/**
+ * Whether a write from a platform event at `at` goes over one from `than`: not when `than` is
+ * later. Either missing, or one that isn't a time, and it goes, as before there were times.
+ */
+function newer(at: string | undefined, than: string | undefined): boolean {
+  if (at === undefined || than === undefined) return true
+  return !(Date.parse(than) > Date.parse(at))
+}
+
+/** The times a lifecycle event's writes go by, as the root keeps them: `updated`, and its part's `updated.<name>`. */
+function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>): Record<string, string> {
+  return { ...(event.updated ? { updated: event.updated } : {}), ...(event.part ? { [`updated.${event.part.name}`]: event.part.updated } : {}) }
+}
+
 function lifecycleText(event: { title: string; url: string | null; body?: string | null }): string {
   const head = event.url ? `${event.title}\n${event.url}` : event.title
   return event.body ? `${head}\n\n${event.body}` : head

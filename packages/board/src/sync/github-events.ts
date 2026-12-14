@@ -43,7 +43,24 @@ export function ownedBy(item: Item): string[] {
 type Lifecycle = Omit<Extract<ExternalEvent, { kind: 'lifecycle' }>, 'kind' | 'channel' | 'thread' | 'author'>
 
 /** A PR as its webhooks carry it: under `pull_request`, with `merged` on a `pull_request` event and only `merged_at` on a review's. */
-type Pull = { number: number; title: string; html_url: string; state?: string; draft?: boolean; merged?: boolean; merged_at?: string | null; head?: { sha?: string } }
+type Pull = {
+  number: number
+  title: string
+  html_url: string
+  user?: User
+  state?: string
+  draft?: boolean
+  merged?: boolean
+  merged_at?: string | null
+  head?: { sha?: string }
+  updated_at?: string
+}
+
+/**
+ * What every event about a PR says of it beside its own news: when GitHub last changed it, which its
+ * writes go by, and who opened it, whom a root the event makes is by.
+ */
+const aboutPull = (pr: Pull) => ({ ...(pr.updated_at ? { updated: pr.updated_at } : {}), ...(pr.user ? { rootAuthor: author(pr.user) } : {}) })
 
 /** Where a PR stands, as its webhook says it: `draft`, `open`, `merged`, or `closed`. */
 const pullState = (pr: Pull) => (pr.state === 'closed' ? ((pr.merged ?? Boolean(pr.merged_at)) ? 'merged' : 'closed') : pr.draft ? 'draft' : 'open')
@@ -58,7 +75,7 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
     const sha = pr.head?.sha
     const head: Record<string, string> = sha ? { head: sha } : {}
     const pr_label = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...head }
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[] }
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[], ...aboutPull(pr) }
     // A root a later event opens, for a PR whose `opened` never came, says what the PR is and where it stands without
     // ever taking back what the board already has: the event that said it first knew better.
     const known = { ...pr_label, state: pullState(pr) }
@@ -114,8 +131,10 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
   }
   if (name === 'pull_request_review') {
     const pr = body.pull_request as Pull
-    const review = body.review as { state?: string; body?: string | null }
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url }
+    const review = body.review as { state?: string; body?: string | null; submitted_at?: string | null }
+    // The verdict on the root is the latest review's, whatever the PR did since: it goes by when the review was submitted.
+    const part = review.submitted_at ? { part: { name: 'review', updated: review.submitted_at, keys: ['review'] } } : {}
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, ...aboutPull(pr), ...part }
     if (action === 'dismissed')
       return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'review.dismissed', labels: {}, unset: ['review'], reply: null, createRoot: false } }
     if (action !== 'submitted') return null
@@ -139,9 +158,9 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
     }
   }
   if (name === 'issues') {
-    const issue = body.issue as { number: number; title: string; html_url: string }
+    const issue = body.issue as { number: number; title: string; html_url: string; updated_at?: string }
     const label = { issue: `${(body.repository as { full_name: string }).full_name}#${issue.number}` }
-    const base = { title: `Issue #${issue.number}: ${issue.title}`, url: issue.html_url, unset: [] as string[] }
+    const base = { title: `Issue #${issue.number}: ${issue.title}`, url: issue.html_url, unset: [] as string[], ...(issue.updated_at ? { updated: issue.updated_at } : {}) }
     if (TAG_ACTIONS.includes(action))
       return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: `issue.${action}`, labels: {}, reply: null, createRoot: false } }
     if (action === 'opened')
@@ -214,7 +233,7 @@ export function workflowRun(body: Record<string, unknown>): { lifecycle: Lifecyc
 }
 
 type Repo = { id?: number; full_name?: string }
-type Comment = { id?: number; body?: string | null; user?: User; path?: string; line?: number | null }
+type Comment = { id?: number; body?: string | null; user?: User; path?: string; line?: number | null; updated_at?: string }
 /** A PR or an issue as a webhook carries it: under `pull_request`, or under `issue`, which is the PR itself for a comment on a PR. */
 type Subject = Item & {
   number?: number
@@ -227,6 +246,7 @@ type Subject = Item & {
   /** Set on a merged PR where GitHub sends no `merged`: on a webhook's PR, and under `pull_request` on a PR's issue. */
   merged_at?: string | null
   pull_request?: { merged_at?: string | null }
+  updated_at?: string
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -267,6 +287,7 @@ function commentedOn(subject: Subject & { number: number }, pull: boolean, repo:
     defaults: { state },
     unset: [],
     owns: ownedBy(subject),
+    ...(subject.updated_at ? { updated: subject.updated_at } : {}),
     reply: null,
     createRoot: true,
   }
@@ -327,7 +348,8 @@ function eventsOf(delivery: ConnectDelivery, channel: string): ExternalEvent[] {
       const comment = body.comment as Comment | undefined
       const subject = (review ? body.pull_request : body.issue) as Subject | undefined
       if (typeof comment?.id !== 'number' || typeof subject?.number !== 'number') return []
-      const where = { ...at(subject.number), subthread: null }
+      // Each comment goes by its own time, so an edit is never dropped because its PR changed since.
+      const where = { ...at(subject.number), subthread: null, ...(comment.updated_at ? { updated: comment.updated_at } : {}) }
       const message = String(comment.id)
       const text = typeof comment.body === 'string' ? comment.body.trim() : ''
       switch (body.action) {

@@ -116,7 +116,8 @@ it("keeps a draft PR's state when a comment comes, whose webhook says nothing of
 
 it("opens the thread from a push for a PR the board hasn't seen, and moves only its head on one it has", async () => {
   const { forward, landed, read } = await setup()
-  const pushed = (more: Record<string, unknown>) => ({ action: 'synchronize', pull_request: pr({ head: { sha: 'b'.repeat(40) }, ...more }), repository: web, sender: ada })
+  // Pushed by grace, to ada's PR: the thread is ada's.
+  const pushed = (more: Record<string, unknown>) => ({ action: 'synchronize', pull_request: pr({ head: { sha: 'b'.repeat(40) }, ...more }), repository: web, sender: grace })
   await forward('pull_request', pushed({ draft: true }))
   const [root] = await landed(1)
   expect(root!.text).toBe(`PR #7: Cache the session\n${URL7}`)
@@ -137,6 +138,8 @@ it("opens the thread from a review for a PR the board hasn't seen, and moves no 
   await forward('pull_request_review', reviewed())
   const [root, review] = await landed(2)
   expect(root!.text).toBe(`PR #7: Cache the session\n${URL7}`)
+  // The PR is ada's, whoever reviewed it: the root is hers, the review grace's.
+  expect(root!.author?.name).toBe('ada')
   expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'open', review: 'approved', head: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' })
   expect([review!.text, review!.re, review!.author?.name]).toEqual(['approved by grace\n\nShip it.', root!.id, 'grace'])
   // Closed since: a review whose webhook still says open leaves it closed.
@@ -149,15 +152,15 @@ it("opens the thread from a review for a PR the board hasn't seen, and moves no 
 
 it("opens the thread from a close for a PR the board hasn't seen, merged or not", async () => {
   const { forward, landed } = await setup()
-  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: true }), repository: web, sender: ada })
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: true }), repository: web, sender: grace })
   const [root, merge] = await landed(2)
   expect(root!.text).toBe(`PR #7: Cache the session\n${URL7}`)
-  expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'merged' })
-  expect([merge!.text, merge!.re, merge!.author?.name]).toEqual(['merged by ada', root!.id, 'ada'])
+  expect([root!.author?.name, root!.labels]).toMatchObject(['ada', { pr: 'acme/web#7', state: 'merged' }])
+  expect([merge!.text, merge!.re, merge!.author?.name]).toEqual(['merged by grace', root!.id, 'grace'])
   await forward('pull_request', { action: 'closed', pull_request: pr({ number: 8, html_url: 'https://github.com/acme/web/pull/8', state: 'closed', merged: false }), repository: web, sender: grace })
   const [, , other, closed] = await landed(4)
-  expect([other!.re, other!.labels.pr, other!.labels.state]).toEqual([null, 'acme/web#8', 'closed'])
-  expect([closed!.text, closed!.re]).toEqual(['closed by grace', other!.id])
+  expect([other!.re, other!.author?.name, other!.labels.pr, other!.labels.state]).toEqual([null, 'ada', 'acme/web#8', 'closed'])
+  expect([closed!.text, closed!.re, closed!.author?.name]).toEqual(['closed by grace', other!.id, 'grace'])
 })
 
 it('ends a draft thread merged when its PR is', async () => {
@@ -167,6 +170,60 @@ it('ends a draft thread merged when its PR is', async () => {
   await forward('pull_request', { action: 'closed', pull_request: pr({ draft: true, state: 'closed', merged: true }), repository: web, sender: ada })
   await landed(2)
   expect((await read())[0]!.labels.state).toBe('merged')
+})
+
+it('keeps a closed PR closed when a reopen from before the close comes after it', async () => {
+  const { forward, landed, read } = await setup()
+  const at = (minute: number) => `2026-03-01T10:${String(minute).padStart(2, '0')}:00Z`
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await landed(1)
+  // Closed at :05 and reopened at :10, then merged at :20: GitHub sent them in order, and they came merge, then reopen.
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: true, updated_at: at(20) }), repository: web, sender: ada })
+  await landed(2)
+  await forward('pull_request', { action: 'reopened', pull_request: pr({ updated_at: at(10) }), repository: web, sender: grace })
+  await landed(3)
+  expect((await read())[0]!.labels.state).toBe('merged')
+  // A close that's newer still moves it, merged or not.
+  await forward('pull_request', { action: 'reopened', pull_request: pr({ updated_at: at(30) }), repository: web, sender: grace })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.state).toBe('open'))
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: false, updated_at: at(25) }), repository: web, sender: ada })
+  await landed(5)
+  expect((await read())[0]!.labels.state).toBe('open')
+})
+
+it("keeps the newer review's verdict when an older one comes after it, however the PR changed since", async () => {
+  const { forward, landed, read } = await setup()
+  const reviewed = (state: string, submitted: string, updated: string) =>
+    ({ action: 'submitted', review: { state, body: '', submitted_at: submitted }, pull_request: pr({ updated_at: updated }), repository: web, sender: grace })
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: '2026-03-01T10:00:00Z' }) })
+  await forward('pull_request', { action: 'labeled', pull_request: pr({ labels: [{ name: 'bug' }, { name: 'perf' }], updated_at: '2026-03-01T10:30:00Z' }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels['tag.perf']).toBe('perf'))
+  await forward('pull_request_review', reviewed('changes_requested', '2026-03-01T10:10:00Z', '2026-03-01T10:10:00Z'))
+  await landed(2)
+  // The PR changed at :30, after the review: its verdict still lands, since no newer review said otherwise.
+  expect((await read())[0]!.labels.review).toBe('changes_requested')
+  await forward('pull_request_review', reviewed('approved', '2026-03-01T10:40:00Z', '2026-03-01T10:40:00Z'))
+  await forward('pull_request_review', reviewed('changes_requested', '2026-03-01T10:20:00Z', '2026-03-01T10:20:00Z'))
+  await landed(4)
+  expect((await read())[0]!.labels.review).toBe('approved')
+})
+
+it("keeps a comment's newer text when two of its edits come in reverse, after its PR changed", async () => {
+  const { forward, landed, read } = await setup()
+  const comment = (body: string, updated: string) => ({ id: 501, body, user: grace, updated_at: updated })
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: '2026-03-01T10:00:00Z' }) })
+  await forward('issue_comment', commented(501, 'Can we split this?', { comment: comment('Can we split this?', '2026-03-01T10:01:00Z') }))
+  const [, reply] = await landed(2)
+  // Closed at :30, after both edits: neither is older than anything said of the comment itself.
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', updated_at: '2026-03-01T10:30:00Z' }), repository: web, sender: ada })
+  await landed(3)
+  await forward('issue_comment', { ...commented(501, ''), action: 'edited', comment: comment('Can we split this in three?', '2026-03-01T10:20:00Z') })
+  await vi.waitFor(async () => expect((await read()).find(({ id }) => id === reply!.id)?.text).toBe('Can we split this in three?'))
+  await forward('issue_comment', { ...commented(501, ''), action: 'edited', comment: comment('Can we split this in two?', '2026-03-01T10:10:00Z') })
+  // The older edit came last, and changed nothing: wait for its delivery to be handled, then read.
+  await forward('issue_comment', commented(502, 'Done.', { comment: { id: 502, body: 'Done.', user: grace, updated_at: '2026-03-01T10:31:00Z' } }))
+  await landed(4)
+  expect((await read()).find(({ id }) => id === reply!.id)?.text).toBe('Can we split this in three?')
 })
 
 it("lands a PR's title, a comment, and a review as text that mentions no one on the board", async () => {

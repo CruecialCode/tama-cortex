@@ -113,6 +113,13 @@ export const ExternalLocation = z.object({ channel: ExternalTarget, thread: Exte
 /** A platform user a text mentions. Who they are on the board is said of an author alone. */
 export const MentionedUser = ExternalAuthor.omit({ person: true })
 
+/**
+ * When the platform last changed what an event says (GitHub's `updated_at`), as an ISO time. Events
+ * can come out of order, so a write is skipped when what it changes was last written from a newer
+ * one: the board keeps that time in the message's `updated` label. An event with none is applied.
+ */
+const Updated = z.string().max(64).optional()
+
 /** A platform event, normalized at intake. Thread IDs are external IDs with the sync key prefix. */
 export const ExternalEvent = z.discriminatedUnion('kind', [
   z.object({
@@ -129,6 +136,7 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     links: z.array(ExternalLink).max(LINKS_PER_MESSAGE_MAX).optional(),
     /** The platform's users its text mentions, each written there as `@[<their id>]`. Older events have none. */
     mentioned: z.array(MentionedUser).max(MENTIONED_PER_MESSAGE_MAX).optional(),
+    updated: Updated,
   }),
   z.object({
     kind: z.literal('edited'),
@@ -141,11 +149,15 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     linksOnly: z.boolean().optional(),
     /** As a message's: who its text now mentions. */
     mentioned: z.array(MentionedUser).max(MENTIONED_PER_MESSAGE_MAX).optional(),
+    /** An edit older than the one the message was last edited from is skipped. */
+    updated: Updated,
   }),
   z.object({
     kind: z.literal('deleted'),
     ...ExternalLocation.shape,
     message: z.string(),
+    /** As an edit's. */
+    updated: Updated,
   }),
   z.object({
     kind: z.literal('reaction'),
@@ -180,7 +192,20 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     createRoot: z.boolean(),
     /** The thread's title or body changed on the platform: a root that came from it says the new one. */
     retitled: z.boolean().optional(),
+    /**
+     * When the PR or issue was last changed as this event tells it: an event older than the one its
+     * root's labels or title were last written from changes neither, and still posts its reply.
+     */
+    updated: Updated,
+    /**
+     * Something on the thread with a time of its own, as a review is: the root's labels under `keys`
+     * go by its time, kept in the root's `updated.<name>` label, and not by `updated`. So a review
+     * that came late still says its verdict when no newer review did, however the PR changed since.
+     */
+    part: z.object({ name: z.string().regex(/^[a-z0-9]+$/).max(20), updated: z.string().max(64), keys: z.array(z.string()).max(20) }).optional(),
     author: ExternalAuthor,
+    /** Who a root this event makes is by, where that's not who did it: a PR's author, on a root a review opens. */
+    rootAuthor: ExternalAuthor.optional(),
   }),
 ])
 
