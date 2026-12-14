@@ -436,7 +436,9 @@ export function formatManagedSync(sync: ManagedSyncView): string {
     ? `${sync.slack.app}:${sync.slack.name ? `#${sync.slack.name}` : sync.slack.channel}`
     : sync.connect
       ? `${sync.connect.connector}${sync.connect.raw ? ' --raw' : ''}`
-      : sync.source
+      : sync.github
+        ? `${sync.github.app}:${sync.github.repo}`
+        : sync.source
   const held = sync.state === 'active' ? [] : [sync.reason ? `${sync.state}: ${sync.reason}` : sync.state]
   return [sync.id, sync.channel, what, ...held].join('  ')
 }

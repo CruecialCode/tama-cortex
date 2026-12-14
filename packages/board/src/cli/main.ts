@@ -1146,6 +1146,10 @@ function failureOf(error: unknown): Failure {
     ])
   // A profile the board refused (--as, BOARD_PROFILE): its rule is the board's, in its words under the headline.
   if (status === 400 && code === 'invalid_profile') return theirs('usage', code, `Can't ${doing()}. The board doesn't take that profile.`)
+  // A repo through Vercel's GitHub app, on a board whose server takes no such sync: one from before it refuses
+  // the request as one it doesn't know (400), and a board that runs no syncs of its own says so (501).
+  if (current.command === 'sync' && current.args[1]?.startsWith('github/vercel:') && ((status === 400 && code === 'invalid_request') || status === 501))
+    return theirs('platform', 'not_supported', `Can't ${doing()}. This board's server doesn't support syncing a GitHub repo.`)
   // A connector whose service the board has no default for: the same command, told to attach each event.
   if (status === 400 && code === 'connect_no_default' && current.command === 'sync')
     return theirs('usage', code, `Can't ${doing()}.`, [{ instruction: 'Attach each event to its message, as event.json', argv: rerun('--raw') }])
@@ -2181,20 +2185,32 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         // A Slack channel through a Slack app, named as a connector is: `slack/vercel:#alerts` is through Vercel's.
         // The app is sent as it's typed: which ones the board mirrors through is the board's to say.
         const mirrored = /^(slack\/[^\s/:]+):(.+)$/.exec(args[1])
+        // A repo's pull requests through Vercel's GitHub app: `github/vercel:acme/web`. `github/vercel` alone is that app
+        // with no repo, never a connector of that name, and any other `github/<name>` is a connector.
+        const app = /^github\/vercel(?::(.*))?$/.exec(args[1])
+        if (app && !/^[^\s/]+\/[^\s/]+$/.test(app[1] ?? ''))
+          throw usage(`${args[1]} names no repo: ${named()} sync ${channel} github/vercel:owner/repo syncs one through Vercel's GitHub app.`, { reason: 'invalid_arguments' })
+        const repo = app ? app[1]! : null
+        if (/^github\/[^\s/:]+:/.test(args[1]) && !app)
+          throw usage(`${args[1].slice(0, args[1].indexOf(':'))} isn't Vercel's GitHub app: a board syncs a repo through github/vercel, as github/vercel:owner/repo.`, { reason: 'invalid_arguments' })
         // A Vercel Connect connector, as Connect names it (`jira/acme`) or by its ID: its events land in the channel.
         // Which of the team's it is, and what its service's events land as, is the board's to say.
-        const connector = !mirrored && /^(?:[^\s/:]+\/[^\s/:]+|scl_[^\s/:]+)$/.test(args[1]) ? args[1] : null
-        if (!mirrored && !connector)
-          throw usage(`${args[1]} isn't something a board syncs a channel with: slack/vercel:#channel, or a connector as Vercel Connect names it (jira/acme).`, { reason: 'invalid_arguments' })
+        const connector = !mirrored && !repo && /^(?:[^\s/:]+\/[^\s/:]+|scl_[^\s/:]+)$/.test(args[1]) ? args[1] : null
+        if (!mirrored && !repo && !connector)
+          throw usage(`${args[1]} isn't something a board syncs a channel with: slack/vercel:#channel, github/vercel:owner/repo, or a connector as Vercel Connect names it (jira/acme).`, { reason: 'invalid_arguments' })
         // Each option is one source's: on the other it would be dropped, and the sync made wouldn't be the one asked for.
         if (mirrored && flags.raw) throw usage("--raw is for a connector's events: a Slack channel is mirrored message for message.", { reason: 'invalid_arguments' })
+        if (repo && flags.raw) throw usage("--raw is for a connector's events: a repo's pull requests land as threads.", { reason: 'invalid_arguments' })
         if (connector && flags.workspace !== undefined) throw usage('--workspace is for a Slack channel: a connector is one of the team\'s.', { reason: 'invalid_arguments' })
+        if (repo && flags.workspace !== undefined) throw usage('--workspace is for a Slack channel: a repo has none.', { reason: 'invalid_arguments' })
         const board = client()
         const made = await board
           .createSync(
             mirrored
               ? { channel, source: 'slack', slack: { app: mirrored[1]!, channel: mirrored[2]!, ...(flags.workspace ? { workspace: flags.workspace } : {}) } }
-              : { channel, source: 'connect', connect: { connector: connector!, ...(flags.raw ? { raw: true } : {}) } },
+              : repo
+                ? { channel, source: 'github', github: { app: 'github/vercel', repo } }
+                : { channel, source: 'connect', connect: { connector: connector!, ...(flags.raw ? { raw: true } : {}) } },
           )
           .catch(async (error: unknown) => {
             // A sync is of a channel that's there, and no channel is made for one: a name mistyped says which it may have meant.
