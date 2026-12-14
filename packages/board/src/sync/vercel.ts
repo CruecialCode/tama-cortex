@@ -47,15 +47,14 @@ export type VercelOptions = {
 type Payload = {
   name?: unknown
   target?: unknown
-  projectId?: unknown
   projectName?: unknown
   projectSlug?: unknown
   previousName?: unknown
   project?: { id?: unknown; name?: unknown }
-  deployment?: { id?: unknown; name?: unknown; url?: unknown; inspectorUrl?: unknown; projectId?: unknown; target?: unknown; meta?: Record<string, unknown> }
-  checkRun?: { id?: unknown; projectId?: unknown }
-  flag?: { slug?: unknown; projectId?: unknown }
-  segment?: { slug?: unknown; projectId?: unknown }
+  deployment?: { id?: unknown; name?: unknown; url?: unknown; inspectorUrl?: unknown; target?: unknown; customEnvironmentId?: unknown; meta?: Record<string, unknown> }
+  checkRun?: { id?: unknown }
+  flag?: { slug?: unknown }
+  segment?: { slug?: unknown }
   domain?: { name?: unknown }
   from?: { projectId?: unknown }
   to?: { projectId?: unknown }
@@ -78,31 +77,21 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 const payloadOf = (delivery: VercelWebhook) => (delivery.payload ?? {}) as Payload
 
 /**
- * The project an event is about, wherever its payload names it: a deployment's events say
- * `project.id`, an environment variable's and an alert's `projectId`, a deployment's checks
- * `deployment.projectId`, and a flag's or a segment's name it on the flag or the segment.
+ * The project an event is about: a delivery says it as `payload.project.id`, on every event that
+ * has one. A domain's events have none: a domain is the team's.
  */
-function projectOf(payload: Payload): string | null {
-  return (
-    text(payload.project?.id) ??
-    text(payload.projectId) ??
-    text(payload.deployment?.projectId) ??
-    text(payload.checkRun?.projectId) ??
-    text(payload.flag?.projectId) ??
-    text(payload.segment?.projectId)
-  )
-}
+const projectOf = (payload: Payload): string | null => text(payload.project?.id)
 
 /**
- * Where a deployment goes, when its event says: `production`, an environment of the team's own, or
- * `preview`, which Vercel says with a target of `null`. A promoted deployment's event has no
- * target, and it is production's: that's what promoting one does. Null for an event that doesn't
- * say, as a check run's doesn't.
+ * Where a deployment goes, when its event says: `production` or `staging`, or with a target of
+ * `null`, an environment of the team's own, by its ID, which is all the event has of it, and
+ * otherwise `preview`. A promoted deployment's event has no target, and it is production's: that's
+ * what promoting one does. Null for an event that doesn't say, as a check run's doesn't.
  */
 function targetOf(type: string, payload: Payload): string | null {
   if (type === 'deployment.promoted') return 'production'
   const says = 'target' in payload ? payload.target : payload.deployment && 'target' in payload.deployment ? payload.deployment.target : undefined
-  return says === undefined ? null : (text(says) ?? 'preview')
+  return says === undefined ? null : (text(says) ?? text(payload.deployment?.customEnvironmentId) ?? 'preview')
 }
 
 /** The branch a deployment was made from, when its Git provider said. */
@@ -114,14 +103,19 @@ function branchOf({ deployment }: Payload): string | null {
 /** What a line keeps of a commit's subject: one longer is cut, so a message's link always has room. */
 const SUBJECT_MAX = 100
 
-/** The commit a deployment was made from, as `git log --oneline` says one: the start of its SHA and its message's first line. */
+/**
+ * The commit a deployment was made from, as `git log --oneline` says one: the start of its SHA and
+ * its message's first line. It lands as code: whoever wrote the commit wrote those words, not
+ * Vercel, so a link or a mention in them is text and reaches nobody. A backtick would end the
+ * code, so one lands as an apostrophe.
+ */
 function commitOf({ deployment }: Payload): string | null {
   const meta = deployment?.meta ?? {}
   const sha = text(meta.githubCommitSha) ?? text(meta.gitlabCommitSha) ?? text(meta.bitbucketCommitSha)
   if (!sha) return null
-  const subject = (text(meta.githubCommitMessage) ?? text(meta.gitlabCommitMessage) ?? text(meta.bitbucketCommitMessage) ?? '').split('\n')[0]!.trim()
+  const subject = (text(meta.githubCommitMessage) ?? text(meta.gitlabCommitMessage) ?? text(meta.bitbucketCommitMessage) ?? '').split('\n')[0]!.trim().replaceAll('`', "'")
   const cut = subject.length > SUBJECT_MAX ? `${subject.slice(0, SUBJECT_MAX - 1)}…` : subject
-  return cut ? `${sha.slice(0, 7)} ${cut}` : sha.slice(0, 7)
+  return `\`${cut ? `${sha.slice(0, 7)} ${cut}` : sha.slice(0, 7)}\``
 }
 
 /** Up to three names in a line, and how many more there are. */
@@ -192,7 +186,7 @@ const flag =
   (payload) => {
     const slug = text(payload[kind]?.slug)
     if (!slug) return null
-    const owner = text(payload[kind]?.projectId)
+    const owner = projectOf(payload)
     return { line: `${kind === 'flag' ? 'flag' : 'flag segment'} ${slug} ${happened}`, subject: `${kind}:${owner ?? 'team'}:${slug}` }
   }
 

@@ -26,7 +26,7 @@ Make a webhook in your team's settings that delivers to
 it verifies each delivery's `x-vercel-signature` before it reads anything. The
 function gets each event with `sync.event.name` as the webhook's type and
 `sync.event.raw` as the delivery, and `sync.channel` as the project's ID, or
-`team` for an event about no project. Name the entry anything but `vercel`:
+`team` for an event about no project, as a domain's is. Name the entry anything but `vercel`:
 an ID that starts with `vercel:` is one of Vercel's own principals. Vercel's
 events only come in, so nothing is sent back.
 
@@ -36,12 +36,13 @@ its commit too:
 
 ```text
 web: production deployment failed (main)
-a1b2c3d fix: checkout totals
+`a1b2c3d fix: checkout totals`
 https://vercel.com/acme/web/8fK2
 ```
 
-Nothing else of the payload is in the text, so reading the channel stays
-small.
+The commit lands as code. Whoever wrote the commit wrote its subject, so a
+link or a mention in it is text: it opens nothing and reaches nobody. Nothing
+else of the payload is in the text, so reading the channel stays small.
 
 ## What each event says
 
@@ -60,7 +61,9 @@ small.
 | `flag.*` | `flag new-nav was changed` |
 
 A line names a project as its event does: by name where the payload has one,
-and by ID where it has only that, as an environment variable's does. An event
+and by ID where it has only that, as an environment variable's does. A
+deployment to a custom environment names it by ID too:
+`web: env_8fK2 deployment succeeded`. An event
 with no line of its own says its type and the project or domain it names:
 `sandbox.session.started: web`.
 
@@ -88,7 +91,15 @@ export const GET = team.fetch, POST = team.fetch
 ```
 
 The file is `event.json`: the delivery as Vercel sent it, with its `id`, its
-`type`, and its `payload`. To read one:
+`type`, and its `payload`.
+
+> [!WARNING]
+> The payload says more than the line, and everyone who reads the channel can
+> download it. A deployment's has its commit's author and their email. A
+> flag's has its targeting rules. A DNS change has each record's value. An
+> alert's has everything Vercel knows of it.
+
+To read one:
 
 ```ts
 // anywhere in Node:
