@@ -195,6 +195,17 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     unset: z.array(z.string()),
     /** Key prefixes the platform owns on the root, e.g. `tag.`: keys under them that aren't in `labels` are unset. */
     owns: z.array(z.string()).optional(),
+    /**
+     * Labels under `prefixes` belong to one version of the thread, which the root's `key` label names: a
+     * PR's CI results are its commit's, and `head` says which commit the PR is at. The root keeps which
+     * `value` each was written for in `sync.<prefix>`. An event that sets `key` to `value` (`current`)
+     * unsets every label under the prefixes written for another value, whichever event it is, so a push
+     * that came late still finds the last commit's results gone. One that writes under them (`current`
+     * unset) writes for `value`, and takes off none written for another.
+     */
+    version: z
+      .object({ key: z.string(), value: z.string().min(1).max(64), prefixes: z.array(z.string().min(1)).max(20), current: z.literal(true).optional() })
+      .optional(),
     /** A reply to add to the thread, e.g. "merged by julian". */
     reply: z.string().nullable(),
     /** Create the root if the board hasn't seen this thread. */

@@ -5,7 +5,7 @@ import type { Actor, ExternalCopy } from '../contract/folds.ts'
 import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } from '../contract/external.ts'
 import { ExternalEvent, type ExternalFile, type ExternalLink, type ExternalSnapshot, type Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
-import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
+import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, LabelKey, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
 import { ACTORS_BY_ID_MAX, ACTORS_LIMIT_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
@@ -143,6 +143,42 @@ function withId(value: string | undefined, id: string): string | null {
 }
 const holdsId = (value: string | undefined, id: string) => (value ?? '').split(' ').includes(id)
 const deletedEarly = (labels: Record<string, string>, id: string) => holdsId(labels[EARLY_DELETES_LABEL], id)
+
+/**
+ * The root's label that says which version each label under `prefix` was written for (`sync.ci.1001-7` for
+ * `ci.1001-7.`), or null when no label key can say it.
+ */
+function versionsKey(prefix: string): string | null {
+  const key = `sync.${prefix.replace(/\.+$/, '')}`
+  return LabelKey.safeParse(key).success ? key : null
+}
+
+/** That label's value, `<version>=<key>,<key> <version>=<key>`, oldest first, as each key's version by the key under the prefix. */
+function versionsOf(value: string | undefined): Map<string, string> {
+  const held = new Map<string, string>()
+  for (const group of (value ?? '').split(' ')) {
+    const at = group.lastIndexOf('=')
+    if (at <= 0) continue
+    for (const key of group.slice(at + 1).split(',')) if (key !== '') held.set(key, group.slice(0, at))
+  }
+  return held
+}
+
+/** The label's value for `held`: the oldest go to keep it in a label value, and their labels count as the root's version's. */
+function versionsLabel(held: Map<string, string>): string {
+  const entries = [...held]
+  const render = () => {
+    const groups = new Map<string, string[]>()
+    for (const [key, version] of entries) groups.set(version, [...(groups.get(version) ?? []), key])
+    return [...groups].map(([version, keys]) => `${version}=${keys.join(',')}`).join(' ')
+  }
+  let text = render()
+  while (utf8Bytes(text) > ID_SET_BYTES_MAX) {
+    entries.shift()
+    text = render()
+  }
+  return text
+}
 
 const jsonSafe = (value: unknown): unknown => {
   try {
@@ -969,10 +1005,42 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           // Only what the event itself says can be stale: a sync function's own labels always go.
           const stale = (key: string) => !(key in (overrides.labels ?? {})) && !current(key) && !(key in (event.defaults ?? {}) && !(key in (root?.labels ?? {})))
           const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value && !stale(key)))
-          const unset = Object.keys(root?.labels ?? {}).filter(
+          let unset = Object.keys(root?.labels ?? {}).filter(
             // A sync function's own `unset` goes first: what the event says in passing never keeps a key it takes off.
             (key) => !(key in desired) && (overrides.unset?.includes(key) || (!(key in (event.defaults ?? {})) && (unsets.includes(key) || owned(key)) && current(key))),
           )
+          // Labels that belong to a version of the thread (a PR's CI results, to its commit) go with it.
+          if (event.version && root) {
+            const { key: versionKey, value, prefixes, current: now } = event.version
+            for (const prefix of prefixes) {
+              const book = versionsKey(prefix)
+              if (book === null || /\s/.test(value)) continue
+              const held = versionsOf(root.labels[book])
+              const suffix = (key: string) => key.slice(prefix.length)
+              const under = (key: string) => key.startsWith(prefix)
+              // One with no version kept (written before versions were, or dropped to fit) is the version the root was at.
+              const versionOf = (key: string) => held.get(suffix(key)) ?? root.labels[versionKey]
+              if (now) {
+                // The thread moves to `value`, whichever event says so: what was written for another version is gone.
+                if (set[versionKey] === value)
+                  for (const key of Object.keys(root.labels)) if (under(key) && !(key in desired) && versionOf(key) !== value && !unset.includes(key)) unset.push(key)
+              } else {
+                // What another version wrote is that one's to take off.
+                unset = unset.filter((key) => !under(key) || overrides.unset?.includes(key) || (held.get(suffix(key)) ?? value) === value)
+                for (const key of Object.keys(desired)) {
+                  if (!under(key) || stale(key)) continue
+                  held.delete(suffix(key))
+                  held.set(suffix(key), value)
+                }
+              }
+              // It says only what the root has after this write.
+              for (const key of [...held.keys()]) if (unset.includes(prefix + key) || !(prefix + key in set || prefix + key in root.labels)) held.delete(key)
+              const kept = versionsLabel(held)
+              if (kept === (root.labels[book] ?? '')) continue
+              if (kept !== '') set[book] = kept
+              else unset.push(book)
+            }
+          }
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
           // a root another thread made, which this one joined, keeps its own.

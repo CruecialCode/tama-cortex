@@ -657,6 +657,55 @@ it("lands a failed workflow run as a reply on the PR it ran for, by GitHub Actio
   expect((await read())[0]!.labels).toMatchObject({ 'ci.9001-7.check': 'failure' })
 })
 
+it("takes the last commit's CI results off when a newer event moves the PR's head before its push comes, and keeps the new commit's", async () => {
+  const { forward, landed, read } = await setup()
+  const [A, B] = ['a'.repeat(40), 'b'.repeat(40)]
+  /** Workflow `file` finished on `sha`, the head of acme/web#7 then. */
+  const ran = (file: string, conclusion: string, sha: string) => ({
+    action: 'completed', repository: web, sender: ada,
+    workflow_run: { name: file, path: `.github/workflows/${file}.yml`, conclusion, head_sha: sha, html_url: 'https://github.com/acme/web/actions/runs/1', pull_requests: [{ number: 7, head: { sha } }] },
+  })
+  await forward('pull_request', { ...opened, pull_request: pr({ head: { sha: A }, updated_at: at(0) }) })
+  await forward('workflow_run', ran('build', 'failure', A))
+  await landed(2)
+  // Labeled at :05 at A, pushed B at :20, labeled again at :30. B's check failed and came first, then the
+  // newer label, then the older ones.
+  await forward('workflow_run', ran('check', 'failure', B))
+  await landed(3)
+  expect((await read())[0]!.labels).toMatchObject({ head: A, 'ci.9001-7.build': 'failure', 'ci.9001-7.check': 'failure' })
+  await forward('pull_request', { action: 'labeled', pull_request: pr({ head: { sha: B }, labels: [{ name: 'bug' }, { name: 'perf' }], updated_at: at(30) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.head).toBe(B))
+  await forward('pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: B }, updated_at: at(20) }), repository: web, sender: ada })
+  await forward('pull_request', { action: 'labeled', pull_request: pr({ head: { sha: A }, updated_at: at(5) }), repository: web, sender: ada })
+  await forward('issue_comment', commented(501, 'Fixing the check.'))
+  await landed(4)
+  const ci = Object.entries((await read())[0]!.labels).filter(([key]) => key.startsWith('ci.'))
+  expect([(await read())[0]!.labels.head, ci]).toEqual([B, [['ci.9001-7.check', 'failure']]])
+})
+
+it("keeps a new commit's CI result that came before an older event at the last commit", async () => {
+  const { forward, landed, read } = await setup()
+  const [A, B] = ['a'.repeat(40), 'b'.repeat(40)]
+  const ran = (file: string, conclusion: string, sha: string) => ({
+    action: 'completed', repository: web, sender: ada,
+    workflow_run: { name: file, path: `.github/workflows/${file}.yml`, conclusion, head_sha: sha, html_url: 'https://github.com/acme/web/actions/runs/1', pull_requests: [{ number: 7, head: { sha } }] },
+  })
+  await forward('pull_request', { ...opened, pull_request: pr({ head: { sha: A }, updated_at: at(0) }) })
+  await landed(1)
+  // Labeled at :05 at A, pushed B at :10, and B's check failed: the failure came first, then the label, then the push.
+  await forward('workflow_run', ran('check', 'failure', B))
+  await landed(2)
+  await forward('pull_request', { action: 'labeled', pull_request: pr({ head: { sha: A }, labels: [{ name: 'bug' }, { name: 'perf' }], updated_at: at(5) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels['tag.perf']).toBe('perf'))
+  expect((await read())[0]!.labels['ci.9001-7.check']).toBe('failure')
+  await forward('pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: B }, labels: [{ name: 'bug' }, { name: 'perf' }], updated_at: at(10) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.head).toBe(B))
+  expect((await read())[0]!.labels['ci.9001-7.check']).toBe('failure')
+  // B's check passing takes it off.
+  await forward('workflow_run', ran('check', 'success', B))
+  await vi.waitFor(async () => expect(Object.keys((await read())[0]!.labels).filter((key) => key.startsWith('ci.'))).toEqual([]))
+})
+
 it('takes an event about no PR or issue, and one whose body it cannot read, and lands nothing', async () => {
   const { forward, read, landed } = await setup()
   expect((await forward('push', { ref: 'refs/heads/main', repository: web, sender: ada })).status).toBe(200)

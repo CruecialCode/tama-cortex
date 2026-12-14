@@ -62,6 +62,15 @@ type Pull = {
  */
 const aboutPull = (pr: Pull) => ({ ...(pr.updated_at ? { updated: pr.updated_at } : {}), ...(pr.user ? { rootAuthor: author(pr.user) } : {}) })
 
+/**
+ * The commit a PR is at, which its CI results under `ci.<repo ID>-<number>.` belong to: an event that moves `head`
+ * to it takes off the results of any other commit, whichever event that is and whenever the push itself comes.
+ */
+const atCommit = (body: Record<string, unknown>, pr: Pull) => {
+  const repo = (body.repository as { id?: unknown } | undefined)?.id
+  return pr.head?.sha && typeof repo === 'number' ? { version: { key: 'head', value: pr.head.sha, prefixes: [ciPrefix(repo, pr.number)], current: true as const } } : {}
+}
+
 /** Where a PR stands, as its webhook says it: `draft`, `open`, `merged`, or `closed`. */
 const pullState = (pr: Pull) => (pr.state === 'closed' ? ((pr.merged ?? Boolean(pr.merged_at)) ? 'merged' : 'closed') : pr.draft ? 'draft' : 'open')
 
@@ -80,12 +89,12 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
   if (name === 'pull_request') {
     const pr = body.pull_request as Pull
     const sha = pr.head?.sha
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[], ...aboutPull(pr) }
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[], ...aboutPull(pr), ...atCommit(body, pr) }
     // Every action carries the whole PR, so each says where it stands, its head, labels, and assignees: an older one that
     // comes after it changes none of them. Its title is the root's only from a rename, which goes by a clock of its own.
     const now = { number: pr.number, user: sender ?? {}, labels: pullLabels(body, action === 'closed' ? { state: 'closed', ...pr } : pr) }
-    const about = (type: string, more: { reply?: string; createRoot?: boolean; owns?: string[]; retitled?: true } = {}) =>
-      ({ number: now.number, user: now.user, lifecycle: { ...base, type, labels: now.labels, reply: more.reply ?? null, createRoot: more.createRoot ?? false, ...(more.retitled ? { retitled: true } : {}), ...(more.owns ? { owns: more.owns } : {}) } })
+    const about = (type: string, more: { reply?: string; createRoot?: boolean; retitled?: true } = {}) =>
+      ({ number: now.number, user: now.user, lifecycle: { ...base, type, labels: now.labels, reply: more.reply ?? null, createRoot: more.createRoot ?? false, ...(more.retitled ? { retitled: true } : {}) } })
     if (TAG_ACTIONS.includes(action)) return about(`pr.${action}`)
     switch (action) {
       case 'opened':
@@ -94,11 +103,11 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
       case 'edited':
         if (!(body.changes as { title?: unknown } | undefined)?.title) return null
         return about('pr.edited', { retitled: true })
-      // New commits: with no reply, since GitHub's own timeline already lists the pushes.
+      // New commits: with no reply, since GitHub's own timeline already lists the pushes. Its new `head` takes off the
+      // last commit's CI results, as any newer event's that says it would.
       case 'synchronize':
         if (!sha) return null
-        // The last commit's CI results aren't this one's.
-        return about('pr.synchronized', { createRoot: true, owns: [ciPrefix((body.repository as { id: number }).id, pr.number)] })
+        return about('pr.synchronized', { createRoot: true })
       case 'ready_for_review':
         return about('pr.ready', { createRoot: true })
       case 'converted_to_draft':
@@ -122,7 +131,7 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
     const id = typeof review.id === 'number' ? String(review.id) : undefined
     const keys = ['review', 'review.by']
     // A review's webhook carries the whole PR too: it says all of it, as a `pull_request` one does.
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, ...aboutPull(pr) }
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, ...aboutPull(pr), ...atCommit(body, pr) }
     const now = pullLabels(body, pr)
     // A dismissal takes back the verdict only while it's still the dismissed review's. One that comes before its review
     // opens the thread, so that the review, when it comes, finds it was dismissed.
@@ -226,6 +235,8 @@ export function workflowRun(body: Record<string, unknown>): { lifecycle: Lifecyc
           url: `https://github.com/${repo}/pull/${pr.number}`,
           labels: failed ? { [key]: run.conclusion! } : {},
           unset: failed ? [] : [key],
+          // The result is its commit's: one that comes before the push to it stays when the push comes.
+          version: { key: 'head', value: run.head_sha!, prefixes: [ciPrefix(id, pr.number)] },
           reply: failed ? `${run.name} ${verdict} on ${repo.slice(repo.indexOf('/') + 1)}#${pr.number} at ${run.head_sha!.slice(0, 7)}${run.html_url ? `: ${run.html_url}` : ''}` : null,
           createRoot: false,
         },
