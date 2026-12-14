@@ -102,6 +102,8 @@ export const ChannelsQuery = z.strictObject({
 
 /** How many actors one read of them names at most, by ID or by handle. */
 export const ACTORS_BY_ID_MAX = 100
+/** How long an ID a read of actors names is at most: Vercel's API takes no longer one. */
+export const ACTOR_ID_MAX = 300
 
 /** How many actors a list answers without a `limit`, and with one at most: as for channels. */
 export const ACTORS_LIMIT_DEFAULT = 100
@@ -117,7 +119,7 @@ export const ACTORS_AFTER_MAX = 4096
  * depth: by ID, or by a handle in full, in any case. Someone the board doesn't have is left out.
  */
 export const ActorsQuery = z.strictObject({
-  id: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
+  id: repeated.pipe(z.array(z.string().min(1).max(ACTOR_ID_MAX)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
   handle: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
   prefix: z.string().min(1).max(300).optional(),
   after: z.string().min(1).max(ACTORS_AFTER_MAX).optional(),

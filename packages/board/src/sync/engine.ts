@@ -6,7 +6,7 @@ import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } f
 import { ExternalEvent, type ExternalFile, type ExternalLink, type ExternalSnapshot, type Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
-import { ACTORS_BY_ID_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
+import { ACTOR_ID_MAX, ACTORS_BY_ID_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
 import type { Caller, InboxDelivery, ProtocolMethods } from '../server/backend.ts'
@@ -271,37 +271,46 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * for by ID. Never the board's list, so a delivery costs the same on a board of any size.
    */
   async function actorsNow(messages: readonly MessageView[] = []): Promise<Actors> {
-    const actors: Actors = { byId: {}, asked: new Set(), principal: await principalNow().catch(() => null) }
-    await meet(actors, messages.flatMap((message) => [message.by.actor, ...mentioned(message.text)]))
+    // Who this sync is, asked with the actors and not before them: its first delivery waits for one answer, as its next does.
+    const me = principalNow().catch(() => null)
+    const actors: Actors = { byId: {}, asked: new Set(), principal: null }
+    const asked = await ask(actors, messages.flatMap((message) => [message.by.actor, ...mentioned(message.text)]))
+    actors.principal = await me
+    await ask(actors, own(actors, asked))
     return actors
   }
 
   /**
-   * Asks the board, by ID, for each of `ids` it wasn't asked for yet. An ID with no profile that
-   * the board has no actor by is asked for as this sync's own profile of it too, which a mention
-   * may name it by (`actorNamed`). An email is no actor's ID.
+   * Asks the board, by ID, for each of `ids` it wasn't asked for yet, and answers the ones it asked
+   * for. An email is no actor's ID, and neither is anything longer than a read by ID takes: a board
+   * refuses the read, whoever else it names.
    */
+  async function ask(actors: Actors, ids: readonly string[]): Promise<string[]> {
+    const unasked = [...new Set(ids)].filter((id) => !actors.asked.has(id))
+    for (const id of unasked) actors.asked.add(id)
+    const real = unasked.filter((id) => !isEmail(id) && id.length <= ACTOR_ID_MAX)
+    for (let at = 0; at < real.length; at += ACTORS_BY_ID_MAX)
+      for (const actor of (await call('actors', { id: real.slice(at, at + ACTORS_BY_ID_MAX) })).actors)
+        actors.byId[actor.id] = {
+          id: actor.id,
+          kind: actor.kind,
+          handle: actor.handle,
+          name: actor.name,
+          avatar: actor.avatar,
+          ...(actor.via ? { via: { ...actor.via } } : {}),
+          ...(actor.platform ? { platform: actor.platform } : {}),
+          ...(actor.verified ? { verified: true as const } : {}),
+        }
+    return real
+  }
+
+  /** This sync's own profile of each of `ids` that has no profile and that the board has no actor by: who a mention may name by the short ID (`actorNamed`). */
+  const own = (actors: Actors, ids: readonly string[]) =>
+    actors.principal === null ? [] : ids.filter((id) => !actors.byId[id] && actorParts(id).profile === null).map((id) => `${actors.principal}+${id}`)
+
+  /** Asks the board for each of `ids` it wasn't asked for yet, and for one it has no actor by, as this sync's own profile of it. */
   async function meet(actors: Actors, ids: readonly string[]): Promise<void> {
-    const ask = async (wanted: readonly string[]) => {
-      const unasked = [...new Set(wanted)].filter((id) => !actors.asked.has(id))
-      for (const id of unasked) actors.asked.add(id)
-      const real = unasked.filter((id) => !isEmail(id))
-      for (let at = 0; at < real.length; at += ACTORS_BY_ID_MAX)
-        for (const actor of (await call('actors', { id: real.slice(at, at + ACTORS_BY_ID_MAX) })).actors)
-          actors.byId[actor.id] = {
-            id: actor.id,
-            kind: actor.kind,
-            handle: actor.handle,
-            name: actor.name,
-            avatar: actor.avatar,
-            ...(actor.via ? { via: { ...actor.via } } : {}),
-            ...(actor.platform ? { platform: actor.platform } : {}),
-            ...(actor.verified ? { verified: true as const } : {}),
-          }
-      return real
-    }
-    const unmet = (await ask(ids)).filter((id) => !actors.byId[id] && actorParts(id).profile === null)
-    if (actors.principal !== null) await ask(unmet.map((id) => `${actors.principal}+${id}`))
+    await ask(actors, own(actors, await ask(actors, ids)))
   }
 
   // --- channels ---------------------------------------------------------------

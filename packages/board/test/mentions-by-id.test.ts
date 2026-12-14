@@ -184,11 +184,13 @@ describe("a board in Vercel's API, synced by a deployment", () => {
     const first = instance()
     await first.wake()
 
-    const root = await ada.post('general', { text: 'over to @[vercel:user:u_val+claude], cc @[grace@acme.com]' })
+    // Longer than any actor's ID: Vercel's API refuses a read that names it, whoever else the read names.
+    const long = 'x'.repeat(301)
+    const root = await ada.post('general', { text: `over to @[vercel:user:u_val+claude], cc @[grace@acme.com] and @[${long}]` })
     await first.wake()
-    await vi.waitFor(() => expect(s.channelPosts.map((post) => JSON.parse(post.text).markdown)).toEqual(['**Ada Lovelace**: over to claude, cc grace@acme.com']))
+    await vi.waitFor(() => expect(s.channelPosts.map((post) => JSON.parse(post.text).markdown)).toEqual([`**Ada Lovelace**: over to claude, cc grace@acme.com and @[${long}]`]))
     expect(lists).toEqual([])
-    // Besides itself: who wrote the message and who it mentions, and none of the others. An email is no actor's ID.
+    // Besides itself: who wrote the message and who it mentions, and none of the others. An email is no actor's ID, and neither is that.
     expect([...new Set(asked)].filter((id) => !id.startsWith('vercel:project:prj_pong:production')).sort()).toEqual(['vercel:user:u_jb', 'vercel:user:u_val+claude'])
 
     // A reaction renders nothing, so an instance that never met who the message mentions doesn't ask.
