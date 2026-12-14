@@ -165,6 +165,12 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     /** What the PR or issue says, under its title and link on a root it opens or retitles. */
     body: z.string().nullable().optional(),
     labels: z.record(z.string(), z.string()),
+    /**
+     * Labels the root gets only under a key it has none for: what an event says of its PR or issue
+     * in passing (a review's PR is open), which a root it opens starts with, and which never
+     * overwrites what the board already has from the event that said it first.
+     */
+    defaults: z.record(z.string(), z.string()).optional(),
     unset: z.array(z.string()),
     /** Key prefixes the platform owns on the root, e.g. `tag.`: keys under them that aren't in `labels` are unset. */
     owns: z.array(z.string()).optional(),

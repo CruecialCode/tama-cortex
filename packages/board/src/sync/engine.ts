@@ -863,11 +863,13 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         if (rootId !== undefined) {
           const root = await messageOf(rootId)
           const createdHere = root?.origin?.message === `lifecycle:${meta.id}`
-          const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: event.labels, author: event.author, raw }) : null
-          const desired = labels(draft?.labels ?? event.labels)
+          // What the event says only in passing goes where the root has nothing under its key.
+          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels }
+          const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.author, raw }) : null
+          const desired = labels(draft?.labels ?? filled)
           const owned = (key: string) => event.owns?.some((prefix) => key.startsWith(prefix)) ?? false
           const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value))
-          const unset = Object.keys(root?.labels ?? {}).filter((key) => !(key in desired) && (event.unset.includes(key) || overrides.unset?.includes(key) || owned(key)))
+          const unset = Object.keys(root?.labels ?? {}).filter((key) => !(key in desired) && !(key in (event.defaults ?? {})) && (event.unset.includes(key) || overrides.unset?.includes(key) || owned(key)))
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
           // a root another thread made, which this one joined, keeps its own.
@@ -880,7 +882,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           return { root: rootId, message: createdHere ? rootId : null }
         }
         if (!event.createRoot) return { root: null, message: null }
-        const draft = rootDraft({ text: lifecycleText(event), labels: event.labels, author: event.author, raw })
+        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels }, author: event.author, raw })
         const root = await post({
           author: event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
           origin: { channel: event.channel, thread: event.thread, subthread: null, message: `lifecycle:${meta.id}`, context: null },

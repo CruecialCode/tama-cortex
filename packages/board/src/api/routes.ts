@@ -251,10 +251,10 @@ export const SchedulesQuery = z.object({
 
 /**
  * The sources a board that runs syncs itself brings in: `slack`, a Slack channel mirrored both
- * ways through Vercel's Slack app, and `connect`, the events of one of the team's Vercel Connect
- * connectors.
+ * ways through Vercel's Slack app, `connect`, the events of one of the team's Vercel Connect
+ * connectors, and `github`, a repo's pull requests through Vercel's GitHub app.
  */
-export const MANAGED_SYNC_SOURCES = ['slack', 'connect'] as const
+export const MANAGED_SYNC_SOURCES = ['slack', 'connect', 'github'] as const
 
 /**
  * A sync the board runs itself: one source into one channel, with no deployment of yours.
@@ -268,6 +268,11 @@ export const MANAGED_SYNC_SOURCES = ['slack', 'connect'] as const
  * it (`jira/acme`) or by its ID. A service the board has a default for lands each event as that
  * says. One it has none for is refused (400 `connect_no_default`) unless the sync is `raw`: each
  * event then lands as its type, with the event attached to its message as `event.json`.
+ *
+ * A `github` sync names the GitHub app a repo's events come through and the repo: `github`, with
+ * the `app` as a connector is named (`github/vercel` is Vercel's GitHub app, the one the board
+ * takes so far) and the `repo` as `owner/repo`. Its pull requests land in the channel one way, each
+ * a thread. It is `pending` until the board starts taking the repo's events.
  */
 export const ManagedSyncBody = z
   .object({
@@ -286,6 +291,14 @@ export const ManagedSyncBody = z
       .object({
         connector: z.string().min(1).max(128),
         raw: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    github: z
+      .object({
+        // Any app's name is sent on: which ones the board takes a repo's events through is the board's to say.
+        app: z.string().max(100).regex(/^github\/[^\s/:]+$/, 'name the GitHub app as a connector is named: github/vercel'),
+        repo: z.string().max(140).regex(/^[^\s/]+\/[^\s/]+$/, 'name the repo as owner/repo'),
       })
       .strict()
       .optional(),
@@ -973,11 +986,19 @@ export type ManagedSyncView = {
    */
   connect?: { connector: string; service: string; raw?: true }
   /**
-   * `active` while it runs. `pending` until its source agrees to it, as a Slack channel must, and
-   * `paused` once its source is gone, as a Slack channel Vercel's Slack app can no longer reach
-   * is: nothing syncs in either.
+   * The GitHub app a `github` sync's events come through, as a connector is named (`github/vercel`
+   * is Vercel's GitHub app), GitHub's ID for the repo, and the repo's name when the sync was made:
+   * a rename on GitHub leaves it behind.
    */
-  state: 'pending' | 'active' | 'paused'
+  github?: { app: string; repoId: number; repo: string }
+  /**
+   * `active` while it runs. `pending` until its source agrees to it, as a Slack channel must, or
+   * until the board starts taking a repo's events. `degraded` while it runs but may miss events, as
+   * a repo's do while the board's list of the repos it takes is stale. `paused` once its source is
+   * gone, as a Slack channel Vercel's Slack app can no longer reach is, or a repo no project of the
+   * team is linked to any more: nothing syncs while it's `pending` or `paused`.
+   */
+  state: 'pending' | 'active' | 'degraded' | 'paused'
   /** Why one that isn't `active` isn't, in the board's words. */
   reason?: string
   /** The actor that made it. */

@@ -42,7 +42,7 @@ async function setup() {
     await vi.waitFor(async () => expect(await read()).toHaveLength(count))
     return read()
   }
-  return { forward, read, landed }
+  return { forward, read, landed, call }
 }
 
 const ada = { login: 'ada', id: 42, type: 'User', avatar_url: 'https://avatars.example/ada' }
@@ -101,6 +101,94 @@ it("says a merged PR's state on the root a later comment opens", async () => {
   await forward('issue_comment', commented(501, 'Late to this.', { issue: prAsIssue({ state: 'closed', pull_request: { merged_at: '2026-01-05T10:00:00Z' } }) }))
   const [root] = await landed(2)
   expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'merged' })
+})
+
+it("keeps a draft PR's state when a comment comes, whose webhook says nothing of drafts", async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ draft: true }) })
+  await landed(1)
+  // A comment's issue has no `draft`: GitHub leaves it out.
+  const { draft: _draft, ...issue } = prAsIssue()
+  await forward('issue_comment', commented(501, 'Still on it?', { issue }))
+  await landed(2)
+  expect((await read())[0]!.labels).toMatchObject({ pr: 'acme/web#7', state: 'draft' })
+})
+
+it("opens the thread from a push for a PR the board hasn't seen, and moves only its head on one it has", async () => {
+  const { forward, landed, read } = await setup()
+  const pushed = (more: Record<string, unknown>) => ({ action: 'synchronize', pull_request: pr({ head: { sha: 'b'.repeat(40) }, ...more }), repository: web, sender: ada })
+  await forward('pull_request', pushed({ draft: true }))
+  const [root] = await landed(1)
+  expect(root!.text).toBe(`PR #7: Cache the session\n${URL7}`)
+  expect([root!.re, root!.author?.name]).toEqual([null, 'ada'])
+  expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'draft', head: 'b'.repeat(40), 'tag.bug': 'bug' })
+  // Made ready, then a push whose webhook was sent before that: the push moves the head, not the state.
+  await forward('pull_request', { action: 'ready_for_review', pull_request: pr(), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.state).toBe('open'))
+  await forward('pull_request', pushed({ draft: true, head: { sha: 'c'.repeat(40) } }))
+  await vi.waitFor(async () => expect((await read())[0]!.labels.head).toBe('c'.repeat(40)))
+  expect(await read()).toHaveLength(1)
+  expect((await read())[0]!.labels.state).toBe('open')
+})
+
+it("opens the thread from a review for a PR the board hasn't seen, and moves no state on one it has", async () => {
+  const { forward, landed, read } = await setup()
+  const reviewed = (more: Record<string, unknown> = {}) => ({ action: 'submitted', review: { state: 'approved', body: 'Ship it.' }, pull_request: pr(more), repository: web, sender: grace })
+  await forward('pull_request_review', reviewed())
+  const [root, review] = await landed(2)
+  expect(root!.text).toBe(`PR #7: Cache the session\n${URL7}`)
+  expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'open', review: 'approved', head: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' })
+  expect([review!.text, review!.re, review!.author?.name]).toEqual(['approved by grace\n\nShip it.', root!.id, 'grace'])
+  // Closed since: a review whose webhook still says open leaves it closed.
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: false }), repository: web, sender: ada })
+  await landed(3)
+  await forward('pull_request_review', { ...reviewed(), review: { state: 'changes_requested', body: 'One more thing.' } })
+  await landed(4)
+  expect((await read())[0]!.labels).toMatchObject({ state: 'closed', review: 'changes_requested' })
+})
+
+it("opens the thread from a close for a PR the board hasn't seen, merged or not", async () => {
+  const { forward, landed } = await setup()
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: true }), repository: web, sender: ada })
+  const [root, merge] = await landed(2)
+  expect(root!.text).toBe(`PR #7: Cache the session\n${URL7}`)
+  expect(root!.labels).toMatchObject({ pr: 'acme/web#7', state: 'merged' })
+  expect([merge!.text, merge!.re, merge!.author?.name]).toEqual(['merged by ada', root!.id, 'ada'])
+  await forward('pull_request', { action: 'closed', pull_request: pr({ number: 8, html_url: 'https://github.com/acme/web/pull/8', state: 'closed', merged: false }), repository: web, sender: grace })
+  const [, , other, closed] = await landed(4)
+  expect([other!.re, other!.labels.pr, other!.labels.state]).toEqual([null, 'acme/web#8', 'closed'])
+  expect([closed!.text, closed!.re]).toEqual(['closed by grace', other!.id])
+})
+
+it('ends a draft thread merged when its PR is', async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ draft: true }) })
+  await landed(1)
+  await forward('pull_request', { action: 'closed', pull_request: pr({ draft: true, state: 'closed', merged: true }), repository: web, sender: ada })
+  await landed(2)
+  expect((await read())[0]!.labels.state).toBe('merged')
+})
+
+it("lands a PR's title, a comment, and a review as text that mentions no one on the board", async () => {
+  const { forward, landed, call } = await setup()
+  const me = (await call('GET', '/me')).body.actor as string
+  const title = 'Cache the session for @some-team/some-agent'
+  await forward('pull_request', { ...opened, pull_request: pr({ title }) })
+  await forward('issue_comment', commented(501, `@some-team/some-agent can you look? cc @[${me}], see \`@some-team/some-agent\``))
+  await forward('pull_request_review', { action: 'submitted', review: { state: 'commented', body: '@some-team/some-agent ship it' }, pull_request: pr({ title }), repository: web, sender: grace })
+  const messages = await landed(3)
+  // Each reads as GitHub wrote it, and code keeps its text byte for byte.
+  expect(messages.map((message) => message.text.replaceAll('\u2060', ''))).toEqual([
+    `PR #7: ${title}\n${URL7}`,
+    `@some-team/some-agent can you look? cc @[${me}], see \`@some-team/some-agent\``,
+    '@some-team/some-agent ship it',
+  ])
+  expect(messages[1]!.text).toContain('`@some-team/some-agent`')
+  // Not a mention: no filter finds it, and nobody's inbox has it for one.
+  expect((await call('GET', '/threads?channel=prs&mentions=@some-team/some-agent')).body.threads).toEqual([])
+  expect((await call('GET', '/threads?channel=prs&mentions=me')).body.threads).toEqual([])
+  const { items } = (await call('GET', '/me/inbox')).body as { items: { reasons: string[] }[] }
+  expect(items.filter((item) => item.reasons.includes('mention'))).toEqual([])
 })
 
 it("lands a comment on a line of code as a reply in its PR's thread, with its file and line", async () => {

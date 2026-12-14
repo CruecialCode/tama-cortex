@@ -2,6 +2,7 @@
 // nothing asked of GitHub. `github()` reads PRs, reviews, issues, and CI with it, and
 // `githubEvents` is the whole of it for `connector()`.
 import { slug, tagOf } from './tags.ts'
+import { replaceMentions } from '../contract/mentions.ts'
 import type { ExternalAuthor, ExternalEvent } from '../contract/external.ts'
 import type { ConnectDelivery } from './connect.ts'
 
@@ -41,17 +42,26 @@ export function ownedBy(item: Item): string[] {
 
 type Lifecycle = Omit<Extract<ExternalEvent, { kind: 'lifecycle' }>, 'kind' | 'channel' | 'thread' | 'author'>
 
+/** A PR as its webhooks carry it: under `pull_request`, with `merged` on a `pull_request` event and only `merged_at` on a review's. */
+type Pull = { number: number; title: string; html_url: string; state?: string; draft?: boolean; merged?: boolean; merged_at?: string | null; head?: { sha?: string } }
+
+/** Where a PR stands, as its webhook says it: `draft`, `open`, `merged`, or `closed`. */
+const pullState = (pr: Pull) => (pr.state === 'closed' ? ((pr.merged ?? Boolean(pr.merged_at)) ? 'merged' : 'closed') : pr.draft ? 'draft' : 'open')
+
 /** Maps a raw `pull_request`, `pull_request_review`, or `issues` webhook to a lifecycle event. */
 export function lifecycle(name: string, body: Record<string, unknown>): { lifecycle: Lifecycle; number: number; user: User } | null {
   const action = String(body.action ?? '')
   const sender = body.sender as User | undefined
   if (name === 'pull_request') {
-    const pr = body.pull_request as { number: number; title: string; html_url: string; draft?: boolean; merged?: boolean; head?: { sha?: string } }
+    const pr = body.pull_request as Pull
     // The commit the PR is at, so a watcher can tell which commit it judged and notice when that's no longer it.
     const sha = pr.head?.sha
     const head: Record<string, string> = sha ? { head: sha } : {}
     const pr_label = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...head }
     const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[] }
+    // A root a later event opens, for a PR whose `opened` never came, says what the PR is and where it stands without
+    // ever taking back what the board already has: the event that said it first knew better.
+    const known = { ...pr_label, state: pullState(pr) }
     if (TAG_ACTIONS.includes(action))
       return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: `pr.${action}`, labels: {}, reply: null, createRoot: false } }
     switch (action) {
@@ -69,7 +79,11 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
       case 'synchronize':
         if (!sha) return null
         // The last commit's CI results aren't this one's.
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.synchronized', labels: head, reply: null, createRoot: false, owns: [ciPrefix((body.repository as { id: number }).id, pr.number)] } }
+        return {
+          number: pr.number,
+          user: sender ?? {},
+          lifecycle: { ...base, type: 'pr.synchronized', labels: head, defaults: known, reply: null, createRoot: true, owns: [ciPrefix((body.repository as { id: number }).id, pr.number)] },
+        }
       case 'ready_for_review':
         return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.ready', labels: { ...pr_label, state: 'open' }, reply: null, createRoot: true } }
       case 'converted_to_draft':
@@ -89,8 +103,9 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
             ...base,
             type: 'pr.closed',
             labels: { state: pr.merged ? 'merged' : 'closed' },
+            defaults: known,
             reply: `${pr.merged ? 'merged' : 'closed'} by ${sender?.login ?? 'someone'}`,
-            createRoot: false,
+            createRoot: true,
           },
         }
       default:
@@ -98,11 +113,11 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
     }
   }
   if (name === 'pull_request_review') {
-    const pr = body.pull_request as { number: number; title: string; html_url: string }
+    const pr = body.pull_request as Pull
     const review = body.review as { state?: string; body?: string | null }
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, createRoot: false }
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url }
     if (action === 'dismissed')
-      return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'review.dismissed', labels: {}, unset: ['review'], reply: null } }
+      return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'review.dismissed', labels: {}, unset: ['review'], reply: null, createRoot: false } }
     if (action !== 'submitted') return null
     const state = String(review.state ?? '').toLowerCase()
     const verdict = state === 'approved' ? 'approved' : state === 'changes_requested' ? 'changes requested' : null
@@ -115,8 +130,11 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
         ...base,
         type: 'review.submitted',
         labels: verdict ? { review: state } : {},
+        // A review opens the thread of a PR the board hasn't seen, as it was when reviewed; it moves none it has.
+        defaults: { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...(pr.head?.sha ? { head: pr.head.sha } : {}), state: pullState(pr) },
         unset: [],
         reply: text,
+        createRoot: true,
       },
     }
   }
@@ -239,16 +257,40 @@ export function itemLifecycle(name: string, body: Record<string, unknown>): { li
  */
 function commentedOn(subject: Subject & { number: number }, pull: boolean, repo: string): Lifecycle {
   const merged = subject.merged ?? Boolean(subject.merged_at ?? subject.pull_request?.merged_at)
+  // A comment's issue says no `draft`, so what it says of where a PR stands only starts a root: it never moves one.
   const state = subject.state === 'closed' ? (pull && merged ? 'merged' : 'closed') : pull && subject.draft ? 'draft' : 'open'
   return {
     type: pull ? 'pr.commented' : 'issue.commented',
     title: `${pull ? 'PR' : 'Issue'} #${subject.number}: ${subject.title ?? ''}`.trim(),
     url: subject.html_url ?? `https://github.com/${repo}/${pull ? 'pull' : 'issues'}/${subject.number}`,
-    labels: { ...tagsOf(subject), [pull ? 'pr' : 'issue']: `${repo}#${subject.number}`, state },
+    labels: { ...tagsOf(subject), [pull ? 'pr' : 'issue']: `${repo}#${subject.number}` },
+    defaults: { state },
     unset: [],
     owns: ownedBy(subject),
     reply: null,
     createRoot: true,
+  }
+}
+
+/**
+ * GitHub's text with each mention a board would read in it (`@julian/claude`, `@[vercel:user:u_1]`)
+ * broken by a word joiner after its `@`, so it reads the same and mentions no one. Anyone who can
+ * write on a repo, or open a PR on a public one, writes this text: none of it is a board user's word,
+ * and a mention would put it in an agent's inbox and wake it. Code is left as written, since no
+ * mention counts in it.
+ */
+export const inert = (text: string): string => replaceMentions(text, (_token, written) => `@\u2060${written.slice(1)}`)
+
+/** An event with the text GitHub gave it made inert: its title, its reply, and its message's text. */
+function inertEvent(event: ExternalEvent): ExternalEvent {
+  switch (event.kind) {
+    case 'lifecycle':
+      return { ...event, title: inert(event.title), ...(event.body ? { body: inert(event.body) } : {}), reply: event.reply === null ? null : inert(event.reply) }
+    case 'message':
+    case 'edited':
+      return { ...event, text: inert(event.text) }
+    default:
+      return event
   }
 }
 
@@ -259,6 +301,10 @@ function commentedOn(subject: Subject & { number: number }, pull: boolean, repo:
  * nothing and needs no token. An event about no PR or issue (a push, a star) is none.
  */
 export function githubEvents(delivery: ConnectDelivery, channel: string): ExternalEvent[] {
+  return eventsOf(delivery, channel).map(inertEvent)
+}
+
+function eventsOf(delivery: ConnectDelivery, channel: string): ExternalEvent[] {
   const body = payloadOf(delivery.body)
   const repo = body.repository as Repo | undefined
   if (typeof repo?.id !== 'number' || !repo.full_name) return []
