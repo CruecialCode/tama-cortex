@@ -406,26 +406,24 @@ it("lands a comment's edit that comes before the comment, once, with the edited 
   expect((await read())[1]!.text).toBe('Can we split this in two?')
 })
 
-it('lands no comment whose delete came before it', async () => {
-  const { forward, landed, read } = await setup()
-  await forward('pull_request', opened)
-  await landed(1)
-  const comment = { id: 501, body: 'Can we split this?', user: grace, updated_at: at(1) }
-  await forward('issue_comment', { ...commented(501, ''), action: 'deleted', comment })
-  await forward('issue_comment', commented(501, '', { comment }))
-  await forward('issue_comment', commented(502, 'Done.'))
-  await vi.waitFor(async () => expect((await read()).some(({ text }) => text === 'Done.')).toBe(true))
-  const messages = await read()
-  expect(messages.filter(({ deleted }) => !deleted).map(({ text }) => text)).toEqual([`PR #7: Cache the session\n${URL7}`, 'Done.'])
-  expect(messages.some(({ text }) => text.includes('split'))).toBe(false)
-})
-
 /** A comment on acme/web#7 by grace as `name`'s webhook carries it: on the PR as an issue, or on a line of its code. */
 const commentOn = (name: string, action: string, id: number, body: string, updated: string) =>
   name === 'issue_comment'
     ? { action, comment: { id, body, user: grace, updated_at: updated }, issue: prAsIssue(), repository: web, sender: grace }
     : { action, comment: { id, body, user: grace, path: 'src/auth.ts', line: 42, updated_at: updated }, pull_request: pr(), repository: web, sender: grace }
 const COMMENTS = [['issue_comment', null], ['pull_request_review_comment', 'src/auth.ts:42']] as const
+
+it.each(COMMENTS)('lands no %s whose delete came before it, and leaves nothing of it in the thread', async (name) => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', opened)
+  await landed(1)
+  await forward(name, commentOn(name, 'deleted', 501, 'Can we split this?', at(1)))
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  await forward(name, commentOn(name, 'created', 502, 'Done.', at(2)))
+  await vi.waitFor(async () => expect((await read()).some(({ text }) => text === 'Done.')).toBe(true))
+  // No deleted message either: a board refuses one with no text, and would show it.
+  expect((await read()).map(({ text, re, deleted }) => [text, re === null, deleted])).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['Done.', false, false]])
+})
 
 it.each(COMMENTS)("lands a %s's edit that comes before the comment and every other event of its PR, in one thread, with the edited text", async (name, context) => {
   const { forward, landed, read } = await setup()
@@ -443,7 +441,7 @@ it.each(COMMENTS)("lands a %s's edit that comes before the comment and every oth
   expect((await read()).some(({ text }) => text === 'Can we split this?')).toBe(false)
 })
 
-it.each(COMMENTS)("lands no %s whose delete came before it and every other event of its PR, and leaves the thread an in-order delete does", async (name) => {
+it.each(COMMENTS)('lands no %s whose delete came before it and every other event of its PR, in a thread with nothing of it', async (name) => {
   const { forward, read } = await setup()
   await forward(name, commentOn(name, 'deleted', 501, 'Can we split this?', at(1)))
   await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
@@ -451,12 +449,10 @@ it.each(COMMENTS)("lands no %s whose delete came before it and every other event
   await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: true, updated_at: at(20) }), repository: web, sender: ada })
   await vi.waitFor(async () => expect((await read()).some(({ text }) => text === 'merged by ada')).toBe(true))
   const messages = await read()
-  // The root, and the comment's deleted reply where it would be, as a comment made and deleted in order leaves.
-  expect(messages.map(({ re, deleted }) => [re === null, deleted])).toEqual([[true, false], [false, true], [false, false]])
+  // The root and the close: no deleted reply.
+  expect(messages.map(({ text, re, deleted }) => [text, re === null, deleted])).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['merged by ada', false, false]])
   expect(messages[0]!.labels).toMatchObject({ pr: 'acme/web#7', state: 'merged' })
-  expect(messages.filter(({ deleted }) => !deleted).map(({ text }) => text)).toEqual([`PR #7: Cache the session\n${URL7}`, 'merged by ada'])
-  expect(messages.every(({ re }) => re === null || re === messages[0]!.id)).toBe(true)
-  expect(messages.some(({ text }) => text.includes('split'))).toBe(false)
+  expect(messages[1]!.re).toBe(messages[0]!.id)
 })
 
 it("lands a comment's early edit as the comment would when its sync function lands no PR's root", async () => {
@@ -473,7 +469,8 @@ it("lands a comment's early edit as the comment would when its sync function lan
   expect((await read()).some(({ text }) => text === 'Can we split this?')).toBe(false)
 })
 
-it("lands no comment whose delete came first when its sync function lands no PR's root, as a delete in order leaves it", async () => {
+it("lands a comment whose delete came first when its sync function lands no root and GitHub's has none, and the thread goes on", async () => {
+  // Nothing on the board can say the comment is gone, and no board takes an empty message: it lands, and so does the next.
   const { forward, landed } = await setup(async (sync) => {
     if (sync.direction === 'in' && sync.event.kind !== 'lifecycle') await sync.import('prs')
   })
@@ -481,7 +478,7 @@ it("lands no comment whose delete came first when its sync function lands no PR'
   await forward('issue_comment', commentOn('issue_comment', 'created', 501, 'Can we split this?', at(1)))
   await forward('issue_comment', commentOn('issue_comment', 'created', 502, 'Done.', at(11)))
   const [first, done] = await landed(2)
-  expect([first!.re, first!.deleted, first!.text.includes('split')]).toEqual([null, true, false])
+  expect([first!.text, first!.re, first!.deleted]).toEqual(['Can we split this?', null, false])
   expect([done!.text, done!.re, done!.deleted]).toEqual(['Done.', first!.id, false])
 })
 

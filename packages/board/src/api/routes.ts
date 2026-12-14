@@ -750,6 +750,10 @@ export const SyncImportBody = z.discriminatedUnion('op', [
     id: z.string().min(1).max(200).refine(storable, 'id has a NUL character or a lone surrogate').optional(),
     /** A reply's precondition, as a post's: a sync callback's reply after the newest message it read. */
     after: Ref.optional(),
+  }).refine((body) => body.text.trim().length > 0 || (body.attachments?.length ?? 0) > 0, {
+    // As a post's, and as Vercel's API refuses one: an import with no text needs files.
+    message: 'message text is empty',
+    path: ['text'],
   }),
   /** `revision`, as an edit's or a delete's: only if the message is still at it. */
   z.object({ op: z.literal('edit'), ...Imported, ...Changed, text: MessageText, source: ImportSource.optional(), revision: Revision.optional(), mentioned: Mentioned }),

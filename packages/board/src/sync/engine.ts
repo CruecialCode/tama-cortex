@@ -121,6 +121,25 @@ const PULL_MS = 4 * 60_000
 /** A signal that never aborts, for the engine's own calls. */
 const NEVER = new AbortController().signal
 
+/**
+ * The root's label that holds the platform messages deleted before they came, newest last, space-separated: a
+ * message that comes after its delete finds itself there and lands nothing. Nothing is posted for such a delete,
+ * so no board holds an empty message for it.
+ */
+const EARLY_DELETES_LABEL = 'sync.deleted'
+/** Vercel's API holds a label value to 256 bytes: the oldest IDs make room for a new one. */
+const EARLY_DELETES_BYTES_MAX = 256
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length
+
+/** The label's value with `id` added, or null when `id` can't be one of its words. */
+function withEarlyDelete(value: string | undefined, id: string): string | null {
+  if (id === '' || /[\s\p{Cc}]/u.test(id) || utf8Bytes(id) > EARLY_DELETES_BYTES_MAX) return null
+  const ids = [...(value ?? '').split(' ').filter((held) => held !== '' && held !== id), id]
+  while (utf8Bytes(ids.join(' ')) > EARLY_DELETES_BYTES_MAX) ids.shift()
+  return ids.join(' ')
+}
+const deletedEarly = (labels: Record<string, string>, id: string) => (labels[EARLY_DELETES_LABEL] ?? '').split(' ').includes(id)
+
 const jsonSafe = (value: unknown): unknown => {
   try {
     return JSON.parse(JSON.stringify(value ?? null))
@@ -816,6 +835,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       case 'message': {
         const existing = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
         if (existing !== null) return { root: rootId ?? existing, message: existing }
+        // Deleted before it came: its early delete said so on the root, the one place it could.
+        if (rootId !== undefined && event.updated !== undefined && deletedEarly((await messageOf(rootId))?.labels ?? {}, event.message)) return { root: rootId, message: null }
         const { attachments, notes } = event.files?.length ? await importFiles(platform, event.files, meta.attempt, raw) : { attachments: [], notes: [] }
         const links = await resolveLinks(platform, event.links ?? [], { thread: event.subthread ?? event.thread, message: event.message }, synced?.channel ?? channel, attachments.length)
         const base = {
@@ -848,29 +869,37 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         const origin = { thread: event.subthread ?? event.thread, message: event.message }
         if (id === null) {
           // A platform that times its events (`updated`) can send an edit or a delete before the message itself. The edit
-          // carries the whole message, so it lands it, edited; a delete lands a tombstone, the deleted reply an in-order
-          // delete leaves. Either way the message, when it comes, finds its copy and lands nothing. No other record is
-          // kept: the tombstone is where the message would be, one per message, and holds nothing. Where it would be is
-          // where the message goes: under the thread's root, under one the platform has, or with neither, a root itself.
+          // carries the whole message, so it lands it, edited, where the message goes: under the thread's root, under one
+          // the platform has, or with neither, a root itself. The message, when it comes, finds its copy and lands nothing.
           if (event.kind === 'reaction' || event.updated === undefined || (event.kind === 'edited' && event.linksOnly)) return { root: rootId ?? null, message: null }
-          const re = rootId ?? (await fetchedRoot()) ?? undefined
-          const draft = re === undefined ? rootDraft({ text: event.kind === 'edited' ? event.text : '', labels: {}, author, raw }) : null
-          const where: { re: string } | { channel: string; labels: Record<string, string> } = draft ? { channel, labels: labels(draft.labels) } : { re: re! }
-          const at = { channel: event.channel, thread: event.thread, subthread: event.subthread, message: event.message }
-          if (event.kind === 'edited') {
-            const links = await resolveLinks(platform, event.links ?? [], origin, synced?.channel ?? channel, 0)
-            return result(await post({
-              author: event.author, ...where, text: clampText(overrides.text ?? draft?.text ?? event.text), labels: { ...('labels' in where ? where.labels : {}), updated: event.updated },
-              ...(links.length ? { links } : {}), ...(event.mentioned?.length ? { mentioned: event.mentioned } : {}),
-              // A root always syncs, as a message that comes as one does.
-              ...(overrides.noSync && !draft ? { noSync: true } : {}),
-              origin: { ...at, context: event.context ?? null }, id: await writeId(0),
-            }))
+          if (event.kind === 'deleted') {
+            // A delete posts nothing: a board may refuse a message with no text, and a deleted one would still show.
+            // It adds the message's ID to its root's `sync.deleted`, where the message, when it comes, finds it.
+            // With no root to hold it, or when that write fails, the message lands when it comes: a delete never
+            // stops its thread.
+            try {
+              const re = rootId ?? (await fetchedRoot())
+              if (re === null) return { root: null, message: null }
+              const value = withEarlyDelete((await messageOf(re))?.labels[EARLY_DELETES_LABEL], event.message)
+              if (value !== null) await setLabels(author, { [EARLY_DELETES_LABEL]: value }, [])
+              return { root: re, message: null }
+            } catch (error) {
+              if (error instanceof DroppedError) throw error
+              console.warn(`[board] sync ${key} couldn't keep that ${event.message} was deleted before it came:`, describe(error))
+              return { root: rootId ?? null, message: null }
+            }
           }
-          // Kept on the board: no platform gets a message that's already gone.
-          const tombstone = await post({ author, ...where, text: '', noSync: true, origin: { ...at, context: null }, id: await writeId(0) })
-          await call('syncImport', { op: 'delete', author, from: key, origin })
-          return result(tombstone)
+          const re = rootId ?? (await fetchedRoot()) ?? undefined
+          const draft = re === undefined ? rootDraft({ text: event.text, labels: {}, author, raw }) : null
+          const where: { re: string } | { channel: string; labels: Record<string, string> } = draft ? { channel, labels: labels(draft.labels) } : { re: re! }
+          const links = await resolveLinks(platform, event.links ?? [], origin, synced?.channel ?? channel, 0)
+          return result(await post({
+            author: event.author, ...where, text: clampText(overrides.text ?? draft?.text ?? event.text), labels: { ...('labels' in where ? where.labels : {}), updated: event.updated },
+            ...(links.length ? { links } : {}), ...(event.mentioned?.length ? { mentioned: event.mentioned } : {}),
+            // A root always syncs, as a message that comes as one does.
+            ...(overrides.noSync && !draft ? { noSync: true } : {}),
+            origin: { channel: event.channel, thread: event.thread, subthread: event.subthread, message: event.message, context: event.context ?? null }, id: await writeId(0),
+          }))
         }
         // An edit or a delete older than the edit the message was last written from came late: what it says is gone.
         const updated = event.kind === 'reaction' ? undefined : event.updated

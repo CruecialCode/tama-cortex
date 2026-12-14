@@ -163,8 +163,8 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     ...ExternalLocation.shape,
     message: z.string(),
     /**
-     * As an edit's. With a time, a delete of a message the board hasn't seen lands a tombstone where
-     * it would be, a deleted reply as the message deleted in order leaves, so it never lands.
+     * As an edit's. With a time, a delete of a message the board hasn't seen posts nothing: it adds
+     * the message's ID to its root's `sync.deleted`, so the message, when it comes, never lands.
      */
     updated: Updated,
   }),

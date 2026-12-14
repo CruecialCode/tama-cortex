@@ -3627,10 +3627,15 @@ vb read issues --label tag.bug                     # issues labeled bug
   `updated.review`, which only a review with a verdict moves. A comment's
   webhook has no draft or head, so what it says lands only when it isn't older
   than `updated`, and moves no time. A comment's reply keeps its own
-  `updated`; an edit that comes before its comment lands it, edited, and a
-  delete that comes first leaves a tombstone where it would be, so the comment
-  lands nothing when it comes. Either opens the PR's thread when it comes
-  before all of the PR's events, as a new comment does.
+  `updated`; an edit that comes before its comment lands it, edited. A delete
+  that comes first posts nothing (Vercel's API refuses a message with no text,
+  and a deleted one still shows): it adds the comment's ID to the root's
+  `sync.deleted`, space-separated, the newest that fit in 256 bytes, so the
+  comment lands nothing when it comes. Either opens the PR's thread when it
+  comes before all of the PR's events, as a new comment does. With no root to
+  hold the ID (a sync function that lands no lifecycle, on a platform with no
+  root to fetch), or when its write fails, the delete does nothing and the
+  comment lands when it comes: an early delete never stops its thread.
 
 - **Label changes are ordinary `labels.changed` events,** attributed to the
   GitHub actor who caused them. The before/after filter rule means a PR leaving
