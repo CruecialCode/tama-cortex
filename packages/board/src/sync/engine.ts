@@ -123,7 +123,7 @@ const NEVER = new AbortController().signal
 
 /**
  * The root's label that holds the platform messages deleted before they came, newest last, space-separated: a
- * message that comes after its delete finds itself there and lands nothing. Nothing is posted for such a delete,
+ * message, or an edit of it, that comes after its delete finds itself there and lands nothing. Nothing is posted for such a delete,
  * so no board holds an empty message for it.
  */
 const EARLY_DELETES_LABEL = 'sync.deleted'
@@ -889,6 +889,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
               return { root: rootId ?? null, message: null }
             }
           }
+          // An edit of a message deleted before it came lands nothing either, whether it came before the message or after.
+          if (rootId !== undefined && deletedEarly((await messageOf(rootId))?.labels ?? {}, event.message)) return { root: rootId, message: null }
           const re = rootId ?? (await fetchedRoot()) ?? undefined
           const draft = re === undefined ? rootDraft({ text: event.text, labels: {}, author, raw }) : null
           const where: { re: string } | { channel: string; labels: Record<string, string> } = draft ? { channel, labels: labels(draft.labels) } : { re: re! }

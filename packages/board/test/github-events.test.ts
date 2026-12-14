@@ -455,6 +455,45 @@ it.each(COMMENTS)('lands no %s whose delete came before it and every other event
   expect(messages[1]!.re).toBe(messages[0]!.id)
 })
 
+/** acme/web#7's channel once `marker` landed, so every delivery before it was handled: the root and what else landed. */
+const deliveredUpTo = async (read: () => Promise<Message[]>, marker: string) => {
+  await vi.waitFor(async () => expect((await read()).some(({ text }) => text === marker)).toBe(true))
+  return (await read()).map(({ text, re, deleted }) => [text, re === null, deleted])
+}
+
+it.each(COMMENTS)('lands no %s whose delete came before an edit of it and the comment itself, in a thread that has its PR', async (name) => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', opened)
+  await landed(1)
+  // Written at :01, edited at :02, deleted at :03, and they came newest first.
+  await forward(name, commentOn(name, 'deleted', 501, 'Can we split this in two?', at(3)))
+  await forward(name, commentOn(name, 'edited', 501, 'Can we split this in two?', at(2)))
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  await forward(name, commentOn(name, 'created', 502, 'Done.', at(4)))
+  expect(await deliveredUpTo(read, 'Done.')).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['Done.', false, false]])
+})
+
+it.each(COMMENTS)('lands no %s whose delete came before an edit of it, the comment, and every other event of its PR', async (name) => {
+  const { forward, read } = await setup()
+  await forward(name, commentOn(name, 'deleted', 501, 'Can we split this in two?', at(3)))
+  await forward(name, commentOn(name, 'edited', 501, 'Can we split this in two?', at(2)))
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  await forward(name, commentOn(name, 'created', 502, 'Done.', at(4)))
+  expect(await deliveredUpTo(read, 'Done.')).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['Done.', false, false]])
+})
+
+it.each(COMMENTS)('lands no %s whose delete came first when its edit comes after the comment', async (name) => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', opened)
+  await landed(1)
+  // Deleted at :03 and came first, then the comment from :01, then its edit from :02.
+  await forward(name, commentOn(name, 'deleted', 501, 'Can we split this in two?', at(3)))
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  await forward(name, commentOn(name, 'edited', 501, 'Can we split this in two?', at(2)))
+  await forward(name, commentOn(name, 'created', 502, 'Done.', at(4)))
+  expect(await deliveredUpTo(read, 'Done.')).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['Done.', false, false]])
+})
+
 it("lands a comment's early edit as the comment would when its sync function lands no PR's root", async () => {
   // A sync function that lands comments alone: a comment with no root is a root itself.
   const { forward, landed, read } = await setup(async (sync) => {
