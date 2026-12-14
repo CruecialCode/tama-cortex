@@ -273,6 +273,18 @@ it("keeps a review's verdict off when its dismissal came first", async () => {
   expect(root!.labels).toMatchObject({ review: 'approved', 'review.by': 'linus' })
 })
 
+it("lands an approval that comes after a newer review with no verdict", async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await landed(1)
+  // grace approved at :10 and only commented at :20, and the comment came first.
+  await forward('pull_request_review', { ...review('submitted', 12, grace, 'commented', at(20)), review: { id: 12, user: grace, state: 'commented', body: 'One nit.', submitted_at: at(20) } })
+  await landed(2)
+  await forward('pull_request_review', review('submitted', 11, grace, 'approved', at(10)))
+  await landed(3)
+  expect((await read())[0]!.labels).toMatchObject({ review: 'approved', 'review.by': 'grace', 'review.id': '11' })
+})
+
 it("opens the thread from a dismissal for a PR the board hasn't seen, and lands no verdict from the review after it", async () => {
   const { forward, landed, read } = await setup()
   await forward('pull_request_review', review('dismissed', 11, grace, 'approved', at(10)))
