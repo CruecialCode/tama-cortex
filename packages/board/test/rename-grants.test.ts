@@ -192,7 +192,8 @@ describe('renamedGrants', () => {
     // Most renames go through: a rule that refused them all would keep the promise too.
     expect(renamedCount).toBeGreaterThan(refused)
     expect(refused).toBeGreaterThan(0)
-  })
+    // About 50,000 renames, each read for three callers: 3 to 6 seconds on CI's runners.
+  }, 30_000)
 
   it('keeps it over random sets of grants with several lines each', () => {
     // A small generator with a fixed seed, so a failure names a case that fails again.
