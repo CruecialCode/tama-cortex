@@ -413,7 +413,7 @@ describe('the embedded CLI', () => {
       const app = createApp({ appName: 'vercel board' })
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
       expect((await run('channels', 'create', 'prs')).code).toBe(0)
-      const made = await run('sync', 'prs', 'github/vercel:acme/web')
+      const made = await run('sync', 'prs', 'github/vercel:acme/web', '--confirm-audience')
       const [, id] = /^(syn_\w+)  prs  github\/vercel:acme\/web  pending: waiting for the repo's first event from Vercel's GitHub App\.\n$/.exec(made.stdout) ?? []
       expect([made.code, made.stderr, typeof id]).toEqual([0, '', 'string'])
       expect(api.managedSyncs.get(id!)).toMatchObject({ source: 'github', github: { app: 'github/vercel', repoId: 700001, repo: 'acme/web' } })
@@ -426,7 +426,7 @@ describe('the embedded CLI', () => {
       api.managedSyncs.set(id!, { ...api.managedSyncs.get(id!)!, state: 'paused', reason: 'no project of this team is linked to the repo' })
       expect(JSON.parse((await run('syncs', '--json')).stdout).syncs).toMatchObject([{ id, state: 'paused', reason: 'no project of this team is linked to the repo' }])
       // A repo no project of the team is linked to: the board's refusal, in its words.
-      const unlinked = await run('sync', 'prs', 'github/vercel:acme/elsewhere')
+      const unlinked = await run('sync', 'prs', 'github/vercel:acme/elsewhere', '--confirm-audience')
       expect([unlinked.code === 0, unlinked.stdout]).toEqual([false, ''])
       expect(unlinked.stderr).toContain('`acme/elsewhere`')
       const posts = () => api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs')).length
@@ -462,10 +462,10 @@ describe('the embedded CLI', () => {
       const app = createApp({ appName: 'vercel board' })
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
       expect((await run('channels', 'create', 'prs')).code).toBe(0)
-      const refused = await run('sync', 'prs', 'github/vercel:acme/web')
+      const refused = await run('sync', 'prs', 'github/vercel:acme/web', '--confirm-audience')
       expect([refused.code, refused.stdout]).toEqual([1, ''])
       expect(refused.stderr).toContain("error: Can't sync prs with github/vercel:acme/web. This board's server doesn't support syncing a GitHub repo.")
-      expect(JSON.parse((await run('sync', 'prs', 'github/vercel:acme/web', '--json')).stderr)).toMatchObject({ reason: 'not_supported' })
+      expect(JSON.parse((await run('sync', 'prs', 'github/vercel:acme/web', '--confirm-audience', '--json')).stderr)).toMatchObject({ reason: 'not_supported' })
     } finally {
       fetching.mockRestore()
       process.chdir(cwd)

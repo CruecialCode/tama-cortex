@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
+import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { ACTORS_LIMIT_MAX, CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, TYPING_LEASE_S, type FollowView, type GrantInput, type InboxEventView, type InboxItemView, type Me, type MessageView } from '../api/routes.ts'
 import { everyChannel } from '../client/channels.ts'
@@ -23,7 +24,7 @@ import { explainPrincipalOf, explanationLine, GrantMisuse, grantCanOf, KINDS, pa
 import { formatSchema, formatSchemas } from './schemas.ts'
 import { parseSchemaId } from '../contract/data-schemas.ts'
 import { block } from '../contract/blocks.ts'
-import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, nameOf, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
+import { actorName, claimLine, formatAccess, formatAudience, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, nameOf, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
 import { fileClaims, memoryClaims, tokenClaims, type Claims } from './claims.ts'
 import { runCommand } from './run.ts'
 import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHook, type HookAgent } from './hooks.ts'
@@ -459,6 +460,8 @@ export type Io = {
   claimToken?: string
   /** Whether a person reads it at a terminal: JSON is indented there. */
   tty?: boolean
+  /** A question for the person at the terminal, when there is one to answer it: null when nobody can, as in a script or CI. */
+  asker?: () => ((question: string) => Promise<string>) | null
 }
 
 const TERMINAL: Io = {
@@ -473,6 +476,22 @@ const TERMINAL: Io = {
   writeFile: (path, data, { exclusive = false } = {}) => writeFile(path, data, { flag: exclusive ? 'wx' : 'w' }),
   stdin: readStdin,
   tty: process.stdout.isTTY === true,
+  // Asked on stderr, so what a person reads on stdout stays the command's output.
+  asker: () =>
+    process.stdin.isTTY === true && process.stderr.isTTY === true
+      ? async (question) => {
+          const terminal = createInterface({ input: process.stdin, output: process.stderr })
+          try {
+            // Ctrl+D answers nothing, which is no.
+            return await terminal.question(question).catch((error: unknown) => {
+              if (error instanceof Error && error.name === 'AbortError') return ''
+              throw error
+            })
+          } finally {
+            terminal.close()
+          }
+        }
+      : null,
 }
 let io: Io = TERMINAL
 
@@ -1148,6 +1167,17 @@ function failureOf(error: unknown): Failure {
   if (status === 400 && code === 'invalid_profile') return theirs('usage', code, `Can't ${doing()}. The board doesn't take that profile.`)
   // A repo through Vercel's GitHub app, on a board whose server takes no such sync: one from before it refuses
   // the request as one it doesn't know (400), and a board that runs no syncs of its own says so (501).
+  // A repo's PRs are shared only by someone who could change it on GitHub.
+  if (status === 403 && code === 'github_access_required' && current.command === 'sync') {
+    const repo = current.args[1]?.replace(/^github\/vercel:/, '') ?? 'the repo'
+    return theirs('permission', code, `Can't ${doing()}. Syncing a repo takes write or admin on it on GitHub, through the GitHub login linked to your Vercel account.`, [
+      { instruction: 'Link your GitHub login under Authentication in your Vercel account settings, then run this again' },
+      { instruction: `Or ask someone with write on ${repo} to run it` },
+    ])
+  }
+  // Every sync of a repo says who it's shared with, so only a board's server older than this CLI asks for it.
+  if (status === 400 && code === 'audience_unconfirmed' && current.command === 'sync')
+    return theirs('usage', code, `Can't ${doing()} until you confirm who sees its pull requests.`, [{ instruction: 'Confirm it', argv: rerun('--confirm-audience') }])
   if (current.command === 'sync' && current.args[1]?.startsWith('github/vercel:') && ((status === 400 && code === 'invalid_request') || status === 501))
     return theirs('platform', 'not_supported', `Can't ${doing()}. This board's server doesn't support syncing a GitHub repo.`)
   // A connector whose service the board has no default for: the same command, told to attach each event.
@@ -2203,13 +2233,34 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         if (repo && flags.raw) throw usage("--raw is for a connector's events: a repo's pull requests land as threads.", { reason: 'invalid_arguments' })
         if (connector && flags.workspace !== undefined) throw usage('--workspace is for a Slack channel: a connector is one of the team\'s.', { reason: 'invalid_arguments' })
         if (repo && flags.workspace !== undefined) throw usage('--workspace is for a Slack channel: a repo has none.', { reason: 'invalid_arguments' })
+        if (!repo && flags['confirm-audience']) throw usage("--confirm-audience is for a repo's pull requests: github/vercel:owner/repo.", { reason: 'invalid_arguments' })
         const board = client()
+        // Whoever reads the channel, now or later, reads the repo's PRs with no GitHub access: the person syncing it says
+        // they know it, at the terminal or with --confirm-audience. Nobody to ask is a usage error, never a yes.
+        if (repo && !flags['confirm-audience']) {
+          const ask = flags.json ? null : (io.asker?.() ?? null)
+          if (!ask)
+            throw usage(`Can't sync ${channel} with ${args[1]} without confirming who sees it: everyone who reads ${channel}, now or later, will see ${repo}'s pull requests without GitHub access.`, {
+              reason: 'audience_unconfirmed',
+              next: [
+                { instruction: `See who reads ${channel}`, argv: [...cli(), 'grants'] },
+                { instruction: 'Confirm it and sync', argv: rerun('--confirm-audience') },
+              ],
+            })
+          // Grants are listed only by someone who manages the board: anyone else is told what the board does by default.
+          const grants = await board.grants().catch((error: unknown) => {
+            if (error instanceof BoardError && [401, 403, 404, 501].includes(error.status)) return null
+            throw error
+          })
+          io.error(`${formatAudience(channel, repo, grants, `${named()} grants explain ${channel} --user <email>`)}\n\n`)
+          if (!/^y(es)?$/i.test((await ask(`share ${repo}'s pull requests with them? [y/N] `)).trim())) return out('not synced'), 1
+        }
         const made = await board
           .createSync(
             mirrored
               ? { channel, source: 'slack', slack: { app: mirrored[1]!, channel: mirrored[2]!, ...(flags.workspace ? { workspace: flags.workspace } : {}) } }
               : repo
-                ? { channel, source: 'github', github: { app: 'github/vercel', repo } }
+                ? { channel, source: 'github', github: { app: 'github/vercel', repo, confirmAudience: true } }
                 : { channel, source: 'connect', connect: { connector: connector!, ...(flags.raw ? { raw: true } : {}) } },
           )
           .catch(async (error: unknown) => {
