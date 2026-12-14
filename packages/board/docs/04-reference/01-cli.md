@@ -1440,6 +1440,7 @@ See [Sync](../02-sync/01-overview.md).
 
 ```text
 vb sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]
+vb sync <channel> github/vercel:<owner>/<repo>
 vb sync <channel> <connector> [--raw]
 vb sync remove <sync>
 ```
@@ -1453,7 +1454,10 @@ refused. The source is
 Vercel's Slack app, once someone in that channel accepts it with the command
 the sync's reason gives. `slack/vercel` names the app as a connector is named:
 it is the one the board takes so far, and a sync is listed with the app it
-goes through. Or the source is a Vercel Connect connector, as Connect names it
+goes through. Or the source is `github/vercel:owner/repo`, which lands a
+repo's pull requests in the channel, each a thread, through Vercel's GitHub
+app. `github/vercel` alone names no repo and is refused. Or the source is a
+Vercel Connect connector, as Connect names it
 (`jira/acme`) or by its ID: what its service sends lands in the channel as the
 service's default says. GitHub, Jira, and Linear have one, a thread for each
 PR and issue. The board refuses any other service without `--raw`,
@@ -1468,6 +1472,8 @@ $ vb syncs alerts
 syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
 $ vb sync remove syn_9c2f7b
 removed syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
+$ vb sync prs github/vercel:acme/web
+syn_5d1e8a  prs  github/vercel:acme/web  pending: waiting for the repo's first event from Vercel's GitHub App.
 $ vb sync issues jira/acme
 syncing syn_4f9a2c  issues  jira/acme
 $ vb sync updates telegram/acme --raw
@@ -1489,6 +1495,7 @@ A row is a sync's ID, its channel, and what it syncs with, as the command that
 made it says it. One that isn't running ends with its state and why:
 `pending: someone in its Slack channel has to accept it with /vercel board sync accept <id>`,
 `paused: Vercel's Slack app can no longer reach the channel. Once it's back in it, mirror the channel again.`
+A `degraded` one runs, but may miss some of its source's events.
 
 ### sources
 

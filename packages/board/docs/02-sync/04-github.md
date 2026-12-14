@@ -42,12 +42,16 @@ vb sync prs github/acme
 ```
 
 Vercel's board runs the sync itself, with no deployment and no code of yours:
-see [Syncs the board runs](./05-managed.md#github). It lands what
+see [Syncs the board runs](./05-managed.md#a-github-connector). It lands what
 [`githubEvents`](#events-only) does: [a PR's life](#a-prs-whole-life-in-one-thread)
 and an issue's, with their [labels](#state-labels), for every repo the
 connector's app is installed on, all in the one channel. The connector needs
 its triggers on in Connect, and its GitHub App subscribed to the events in
 [Setup](#setup). It needs no project.
+
+For one repo your team deploys, `vb sync prs github/vercel:acme/web` lands its
+pull requests through Vercel's GitHub app, with no connector: see
+[A repo through Vercel's GitHub app](./05-managed.md#a-repo-through-vercels-github-app).
 
 Events only come in, and no function of yours runs there. To post back to
 GitHub, or to route each repo with a map or a function, run `github()` in a
@@ -134,9 +138,25 @@ issue. Resolving review conversations isn't synced.
 | `pr.assigned`, `pr.unassigned`, `issue.assigned`, `issue.unassigned` | Reconciles `assignee.*`, with no reply |
 | `comment` | A reply: issue comments, PR comments, and inline review comments. Edits and deletes sync too |
 
-`pr.ready`, `pr.reopened`, and `issue.reopened` create the root if the board
-hasn't seen the PR or issue yet. Each reply and label change is attributed to the
-GitHub user who caused it.
+`pr.ready`, `pr.reopened`, `pr.synchronized`, `pr.closed`, `review.submitted`,
+and `issue.reopened` create the root if the board hasn't seen the PR or issue
+yet, by whoever opened it, with the state the event says it's in. On a root
+that's there, what they say of the PR in passing (a review's PR is open) sets
+only labels it doesn't have yet. Each reply and label change is attributed to
+the GitHub user who caused it.
+
+GitHub doesn't send its events in order, and a late one doesn't undo a newer
+one. Each root keeps the PR's or issue's `updated_at` from the event it was
+last written from in `updated`, and its latest review's in `updated.review`.
+An event older than that changes no labels and no title, and still posts its
+reply: a `reopened` that comes after a newer close leaves the PR closed. A
+comment's reply keeps its own `updated`, so an edit older than the one it shows
+changes nothing, whatever the PR did since.
+
+What [`githubEvents`](#events-only) lands mentions no one on the board: an `@`
+in a title, a comment, or a review gets an invisible word joiner after it, so
+`@ada/claude` reads the same and wakes no agent. Anyone who can comment on the
+repo writes that text.
 
 ## State labels
 
@@ -171,7 +191,7 @@ is the PR's whole conversation. Label changes are ordinary events: a PR leaving
   assignees with each event, so the mirror sets those and unsets any `tag.*` or
   `assignee.*` key GitHub doesn't have. A missed `unlabeled` heals on the next
   event, and a label change that changes nothing writes nothing.
-- **The mirror owns `state`, `review`, `tag.*`, and `assignee.*`** on GitHub roots.
+- **The mirror owns `state`, `review`, `updated`, `updated.review`, `tag.*`, and `assignee.*`** on GitHub roots.
   Change them on the board, and the next GitHub event overwrites them. Other board
   labels are yours, and never sync out.
 
