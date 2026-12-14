@@ -273,6 +273,11 @@ export const MANAGED_SYNC_SOURCES = ['slack', 'connect', 'github'] as const
  * the `app` as a connector is named (`github/vercel` is Vercel's GitHub app, the one the board
  * takes so far) and the `repo` as `owner/repo`. Its pull requests land in the channel one way, each
  * a thread. It is `pending` until the board starts taking the repo's events.
+ *
+ * Everyone who reads the channel, now or later, reads the repo's PR titles, reviews, and comments
+ * with no GitHub access of their own, so the caller says they know it: `confirmAudience: true`, or
+ * the board answers 400 `audience_unconfirmed`. The caller also needs write or admin on the repo
+ * through the GitHub login linked to their Vercel account (403 `github_access_required`).
  */
 export const ManagedSyncBody = z
   .object({
@@ -299,6 +304,8 @@ export const ManagedSyncBody = z
         // Any app's name is sent on: which ones the board takes a repo's events through is the board's to say.
         app: z.string().max(100).regex(/^github\/[^\s/:]+$/, 'name the GitHub app as a connector is named: github/vercel'),
         repo: z.string().max(140).regex(/^[^\s/]+\/[^\s/]+$/, 'name the repo as owner/repo'),
+        /** That everyone who reads the channel, now or later, may read the repo's pull requests: never assumed. */
+        confirmAudience: z.literal(true).optional(),
       })
       .strict()
       .optional(),
