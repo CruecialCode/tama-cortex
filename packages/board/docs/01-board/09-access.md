@@ -93,6 +93,7 @@ deployments.
 | `vb grants create --project sec --environment production,preview --can 'security/=read,post'` | `team.createGrant({ principals: [{ kind: 'project', project: 'sec', environments: ['production', 'preview'] }], can: { 'security/': ['read', 'post'] } })` |
 | `vb grants create --github acme/web --workflow ci.yml --git-branch main --can 'ci/=post'` | `team.createGrant({ principals: [{ kind: 'github', repository: 'acme/web', workflow: 'ci.yml', branch: 'main' }], can: { 'ci/': ['post'] } })` |
 | `vb grants create --oidc https://gitlab.com --claim 'sub=project_path:acme/api:*' --claim project_id=42 --can 'ci/=post'` | `team.createGrant({ principals: [{ kind: 'oidc', issuer: 'https://gitlab.com', claims: { sub: 'project_path:acme/api:*', project_id: '42' } }], can: { 'ci/': ['post'] } })` |
+| `vb grants create --oidc https://login.microsoftonline.com/TENANT_ID/v2.0 --audience APP_CLIENT_ID --claim sub=OBJECT_ID --can 'ci/=post'` | `team.createGrant({ principals: [{ kind: 'oidc', issuer: 'https://login.microsoftonline.com/TENANT_ID/v2.0', audience: 'APP_CLIENT_ID', claims: { sub: 'OBJECT_ID' } }], can: { 'ci/': ['post'] } })` |
 | `vb grants create --app ship --can 'ship/=post'` | `team.createGrant({ principals: [{ kind: 'app', app: 'ship' }], can: { 'ship/': ['post'] } })` |
 | `vb grants update g5 --add-user carol@acme.com` | `team.updateGrant('g5', { add: [{ kind: 'user', email: 'carol@acme.com' }] })` |
 | `vb grants update g6 --remove-project sec --can 'security/=read'` | `team.updateGrant('g6', { remove: [{ kind: 'project', project: 'sec' }], can: { 'security/': ['read'] } })` |
@@ -105,7 +106,7 @@ deployments.
 | `user` | a person on the team, by `email`, or by `userId` on a board that verifies tokens itself | one principal |
 | `project` | a project's deployments in its `environments`, by name or ID (`prj_…`) | one principal |
 | `github` | GitHub Actions runs in a `repository`, narrowed by `workflow`, `branch`, or `event` | one principal |
-| `oidc` | an `issuer`'s tokens that carry every one of its `claims`, `sub` among them | one principal |
+| `oidc` | an `issuer`'s tokens that carry every one of its `claims`, `sub` among them, made out to the board's URL or to its `audience` | one principal |
 | `all-users` | every person on the team | a group |
 | `all-projects` | every project's deployments on the board's team, in its `environments` | a group |
 | `app` | an app on the team, by its slug or client ID (`clientId` on a board that verifies tokens itself) | one principal |
@@ -190,6 +191,17 @@ more specific pattern decides first.
   `sub` is refused, `*` alone too, and in any other claim it's just a `*`.
   A grant made before boards asked for a `sub` still lets in what it did,
   and a principal without one can still be removed from it.
+- **An `oidc` principal's `audience` is for an issuer that can't make a token
+  out to the board's URL.** Microsoft Entra ID makes each token out to an app
+  registration, by its client ID, and never to a URL its caller picks. A
+  principal that names that `audience` lets in its issuer's tokens made out
+  to it, and such a token fits only the principals that name its audience:
+  the issuer's other grants don't let it in, and take nothing from it
+  either. To keep it out of a channel, name its audience on the grant that
+  does. A token made out to the board's URL fits the principal as it would
+  without one. Nothing but the audience keeps a token from being replayed,
+  so name one that's this board's alone, such as an app registration made
+  for it: a service that shares it receives tokens the board takes.
 - **The same principals again are another grant.** Change one by its ID:
   `updateGrant(id, { add, remove, can })` adds principals, removes them by who
   they are (a project whatever its environments), and replaces its `can`.
@@ -275,7 +287,7 @@ added up, and shows each request only what the request may read.
 
 | Export | What it does |
 | --- | --- |
-| `oidcTokens(options?)` | An `authenticate`: the OIDC tokens made out to this board. It verifies a request's bearer token for its audience, from Vercel, GitHub Actions, an issuer a grant names (`board.issuers`), or `local` (`vb serve`'s). Null with no token, a 401 for a bad one. Without `board`, the project is the environment's. `board()`'s default |
+| `oidcTokens(options?)` | An `authenticate`: the OIDC tokens made out to this board. It verifies a request's bearer token for its audience, from Vercel, GitHub Actions, an issuer a grant names (`board.issuers`, with the audiences its grants name for it beside the board's URL, `board.audiences`), or `local` (`vb serve`'s). Null with no token, a 401 for a bad one. Without `board`, the project is the environment's. `board()`'s default |
 | `resolveActor(principal, claims, audience)` | The actor a caller writes as: `vercel:user:u_123+claude` for a profile, a person's handle and name from their claims |
 | `compileAccess(can)`, `union(accesses)`, `FULL_ACCESS` | What a `can` allows on its own, as an `Access`: `can(permission, channel)`, `readable(channel)`, `everywhere(permission)`, `summary()` for `me`, and `narrow(scope)` to keep only what both allow. `union` adds up what several allow, as tied grants do: accesses from `compileAccess`, `union`, or `narrow`, and anything else counts as nothing. Each is frozen. A bad pattern or permission throws `InvalidCan`. For a backend that checks a caller against a `can` of its own |
 | `grantAccess(facts)` | What a caller may do by a board's grants, from plain data: `caller`, all of it, and `own`, without `everyone`'s grants, or null when nothing lets it in. `facts` is the `caller` (`{ kind: 'user', userId }`, a project in an environment, a run, an issuer's token, or `{ kind: 'app', clientId }`), the `grants`, whether the caller is on the team (`member`, `teamProject`, `teamApp`, booleans), a `cap`, the most the caller may do (`['read', 'react']` for a viewer), and the `can` its `x-board-can` narrows it to. A run or an issuer's token with `every: true` is every token of its actor at once: the answer is what any of them may do, added up. A grant that asks more of a token than its actor (a branch, a workflow, a claim beside `sub`) is worked out for the tokens it names, so what it takes from them it takes from no other. That's for what a backend keeps for an actor, as its inbox, never for what a request may do |

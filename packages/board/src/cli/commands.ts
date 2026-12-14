@@ -124,6 +124,7 @@ export const options = {
   'git-branch': { type: 'string', multiple: true, value: 'branch', description: "its --github's branch" },
   event: { type: 'string', multiple: true, value: 'event', description: "its --github's event, e.g. push" },
   claim: { type: 'string', multiple: true, value: 'k=v', description: "a claim its --oidc's tokens carry: sub always, ending in :* or /* to match how it starts" },
+  audience: { type: 'string', multiple: true, value: 'audience', description: "what its --oidc's tokens are made out to, where the issuer can't name the board's URL" },
   'add-user': { type: 'string', multiple: true, value: 'email', description: 'add a person' },
   'add-project': { type: 'string', multiple: true, value: 'name|id', description: "add a project's deployments" },
   'add-github': { type: 'string', multiple: true, value: 'owner/repo|id', description: "add a repository's runs" },
@@ -334,7 +335,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         options: [
           ...(['user', 'project', 'github', 'oidc', 'app', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const).map((name) => option(name)),
           option('environment', 'where its --project runs (default: production)'),
-          ...(['workflow', 'git-branch', 'event', 'claim'] as const).map((name) => option(name)),
+          ...(['workflow', 'git-branch', 'event', 'claim', 'audience'] as const).map((name) => option(name)),
           option('can', 'what they may do, repeated: perms, all, or none', 'pattern=perms'),
           option('file', 'several grants, made in one write, from a JSON file: - reads stdin'),
           option('lock-me-out'),
@@ -346,6 +347,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
           { name: "a project's production and previews", value: "grants create --project sec --environment production,preview --can 'security/=read,post'" },
           { name: "two repositories' workflows", value: "grants create --github acme/web --workflow ci.yml --git-branch main --github acme/api --workflow deploy.yml --can 'ci/=post'" },
           { name: "another issuer's tokens, by their sub", value: "grants create --oidc https://gitlab.com --claim 'sub=project_path:acme/api:*' --claim project_id=42 --can 'ci/=post'" },
+          { name: "an issuer's tokens made out to an audience of its own", value: "grants create --oidc https://idp.acme.dev --audience api://board --claim sub=agent --can 'ci/=post'" },
         ],
       },
       {
@@ -353,7 +355,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         description: 'add or remove principals, or replace its --can',
         arguments: [{ name: 'grant', required: true, description: 'its ID, as grants shows it (g3)' }],
         options: [
-          ...(['add-user', 'add-project', 'add-github', 'add-oidc', 'add-app', 'add-all-users', 'add-all-projects', 'add-all-apps', 'add-everyone', 'remove-user', 'remove-project', 'remove-github', 'remove-oidc', 'remove-app', 'remove-all-users', 'remove-all-projects', 'remove-all-apps', 'remove-everyone', 'environment', 'workflow', 'git-branch', 'event', 'claim'] as const).map((name) => option(name)),
+          ...(['add-user', 'add-project', 'add-github', 'add-oidc', 'add-app', 'add-all-users', 'add-all-projects', 'add-all-apps', 'add-everyone', 'remove-user', 'remove-project', 'remove-github', 'remove-oidc', 'remove-app', 'remove-all-users', 'remove-all-projects', 'remove-all-apps', 'remove-everyone', 'environment', 'workflow', 'git-branch', 'event', 'claim', 'audience'] as const).map((name) => option(name)),
           option('can', 'replaces what it lets them do', 'pattern=perms'),
           option('lock-me-out'),
         ],
@@ -366,7 +368,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         name: 'explain',
         description: 'which grant decides a channel, for you or anyone',
         arguments: [{ name: 'channel', required: true, description: 'a channel, such as security/incidents' }],
-        options: [...(['user', 'project', 'github', 'oidc', 'app', 'environment', 'workflow', 'git-branch', 'event', 'claim'] as const).map((name) => option(name))],
+        options: [...(['user', 'project', 'github', 'oidc', 'app', 'environment', 'workflow', 'git-branch', 'event', 'claim', 'audience'] as const).map((name) => option(name))],
         examples: [
           { name: 'what you may do in a channel', value: 'grants explain security/incidents' },
           { name: 'what someone else may', value: 'grants explain --user bob@acme.com security/incidents' },

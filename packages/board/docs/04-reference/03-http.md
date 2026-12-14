@@ -24,7 +24,9 @@ Authorization: Bearer <OIDC JWT>
 
 - **The token's `aud` must be the board's URL**, as discovery returns it
   (`https://www.example.com/api/board`). A token for one board can't be
-  replayed on another, even on the same origin.
+  replayed on another, even on the same origin. An issuer that can't make a
+  token out to a URL gets in by a grant whose `oidc` principal names the
+  `audience` its tokens carry instead.
 - **Issuers:** Vercel (`https://oidc.vercel.com/<team>`), GitHub Actions
   (`https://token.actions.githubusercontent.com`), and any issuer a grant
   names, verified against their published keys.
@@ -148,7 +150,7 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | POST | `/grants` | `{ principals, can }`: a new grant, even for principals another grant names. Needs `manage` at each pattern in `can`, and under each wherever your `x-board-can`'s or your own grants' limits narrow you, and what `everyone` gives wherever it gives something; `manage` everywhere to name an `oidc` principal. A key it doesn't know is 400. Answers `{ grant }` One its caller couldn't take back, since it takes their own `manage` at a pattern it names, is 409 `grant_lockout` unless the body says `lockMeOut: true`, as any grant write's may |
 | POST | `/grants/batch` | `{ grants, lockMeOut? }`: 1 to 16 grants, each `{ principals, can }`, made in one write, all or none. Each needs what `POST /grants` needs, on the grants as they are; what `everyone` gives, and a lockout, are judged with all of them made. Answers `{ grants }`, in the order given |
 | POST | `/grants/:id/update` | `{ add?, remove?, can?, lockMeOut? }`: adds principals, removes them by who they are, or replaces `can`. Needs, at the grant as it was, what `POST /grants` needs but what `everyone` gives, and to add principals or set `can`, all of it. Answers `{ grant }`; 404 `grant_not_found`, 400 `not_in_grant` or `grant_empty` |
-| GET | `/grants/explain` | Which grants decide a channel: `{ channel, pattern, over, level, grants, capped, can }`, `over` the other patterns that cover it, most specific first. Query: `channel`, and for someone else (with `manage` at `*`) `user`, `project` and `environment`, `github` and `workflow`, `branch`, `event`, `oidc` and `claim=name=value`, or `app`. `grants` is empty for a caller that can't list them |
+| GET | `/grants/explain` | Which grants decide a channel: `{ channel, pattern, over, level, grants, capped, can }`, `over` the other patterns that cover it, most specific first. Query: `channel`, and for someone else (with `manage` at `*`) `user`, `project` and `environment`, `github` and `workflow`, `branch`, `event`, `oidc` with `claim=name=value` and `audience`, or `app`. `grants` is empty for a caller that can't list them |
 | POST | `/grants/:id/revoke` | No body, or `{ lockMeOut }`. Answers `{ revoked }`, false when it was already gone. Needs what `POST /grants` needs at its patterns, but what `everyone` gives |
 | GET | `/schemas` | `{ schemas }`: the built-in ones, then the board's own by name and version. Each one's `id`, `name`, `version`, `description`, `schema`, `builtIn`, `by`, and `at`. Anyone the board lets in. See [Schemas](#schemas) |
 | GET | `/schemas/:id` | `{ schema }`: one version, by `name@version` |
@@ -811,8 +813,8 @@ backend hides: it asks again until `wait` runs out.
 
 `POST /grants` names principals: `{ kind: 'user', email }` (or `userId`),
 `{ kind: 'project', project, environments }`, `{ kind: 'github', repository,
-workflow?, branch?, event? }`, `{ kind: 'oidc', issuer, claims }`, `{ kind:
-'all-users' }`, `{ kind: 'all-projects', environments }`, and `{ kind:
+workflow?, branch?, event? }`, `{ kind: 'oidc', issuer, claims, audience? }`,
+`{ kind: 'all-users' }`, `{ kind: 'all-projects', environments }`, and `{ kind:
 'everyone' }`. Its `can` maps each channel pattern to `"all"` or a list, `[]`
 for none, and is kept as written. A board resolves names and keeps IDs: views
 show `{ kind: 'user', userId, email }`, `{ kind: 'project', projectId, name,
@@ -823,7 +825,10 @@ more than it says. An `oidc` principal's `claims` name a `sub`, since its
 issuer signs tokens for everyone it serves: exact, or ending in `*` right
 after a `:` or `/` to match how one starts (`project_path:acme/api:*`), and
 others narrow it. Without one, or with a `*` anywhere else in it, it's 400
-`invalid_grant`, except to remove it from a grant. See
+`invalid_grant`, except to remove it from a grant. Its `audience`, up to 1000
+characters, is what its issuer's tokens are made out to where that can't be
+the board's URL: a token made out to it fits only the principals that name
+it, and a removal names it too. See
 [how grants combine](../01-board/09-access.md#how-grants-combine).
 
 ### Schemas

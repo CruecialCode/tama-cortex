@@ -133,6 +133,8 @@ export const StoredPrincipal = z.object({
       issuer: z.enum(['vercel', 'github', 'oidc', 'host']),
       iss: z.string().max(1000),
       claims: z.record(z.string(), z.union([z.string().max(1000), z.number(), z.boolean()])),
+      /** What its token was made out to, where that wasn't the board's URL. */
+      audiences: z.array(z.string().max(1000)).max(16).optional(),
       /** The board's own Vercel team, as the board knew it when it verified the token. */
       team: z.string().max(200).optional(),
     })
@@ -297,7 +299,12 @@ const GrantPrincipal = z.discriminatedUnion('kind', [
     branch: z.string().min(1).max(255).optional(),
     event: z.string().min(1).max(64).optional(),
   }),
-  z.object({ kind: z.literal('oidc'), issuer: z.string().min(1).max(1000), claims: z.record(z.string().min(1).max(200), z.union([ClaimValue, z.array(ClaimValue).min(1).max(32)])) }),
+  z.object({
+    kind: z.literal('oidc'),
+    issuer: z.string().min(1).max(1000),
+    claims: z.record(z.string().min(1).max(200), z.union([ClaimValue, z.array(ClaimValue).min(1).max(32)])),
+    audience: z.string().min(1).max(1000).optional(),
+  }),
   z.object({ kind: z.literal('all-users') }),
   z.object({ kind: z.literal('all-projects'), environments: Environments }),
   z.object({ kind: z.literal('app'), clientId: z.string().min(1).max(200), name: z.string().max(200).optional() }),

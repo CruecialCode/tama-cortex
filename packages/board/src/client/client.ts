@@ -393,6 +393,8 @@ export type ExplainPrincipal = {
   event?: string
   oidc?: string
   claims?: Record<string, string>
+  /** What the issuer's token is made out to, where that isn't the board's URL. */
+  audience?: string
   /** An app on the team, by its slug or client ID. */
   app?: string
 }
@@ -983,7 +985,7 @@ export function createBoardClient(options: ClientOptions) {
     /**
      * Which grants decide `channel`, and what they give: for you, or with manage at `*`, for the
      * principal `principal` names (`{ user }`, `{ project, environment }`, `{ github, workflow,
-     * branch, event }`, or `{ oidc, claims }`).
+     * branch, event }`, or `{ oidc, claims, audience }`).
      */
     explain: (channel: string, principal: ExplainPrincipal = {}) => {
       const { claims, ...rest } = principal

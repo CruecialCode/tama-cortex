@@ -108,7 +108,12 @@ function principalView(principal: GrantPrincipal): PrincipalView {
     case 'github':
       return { ...principal, repositoryId: principal.repositoryId ?? null }
     case 'oidc':
-      return { kind: 'oidc', issuer: principal.issuer, claims: Object.fromEntries(Object.entries(principal.claims).map(([name, value]) => [name, typeof value === 'string' ? value : [...value]])) }
+      return {
+        kind: 'oidc',
+        issuer: principal.issuer,
+        claims: Object.fromEntries(Object.entries(principal.claims).map(([name, value]) => [name, typeof value === 'string' ? value : [...value]])),
+        ...(principal.audience !== undefined ? { audience: principal.audience } : {}),
+      }
     case 'all-projects':
       return { kind: 'all-projects', environments: [...principal.environments] }
     case 'app':
@@ -134,7 +139,7 @@ const storedGrant = (row: GrantRow): StoredGrant => ({ id: grantId(row.id), prin
  * The principal an explain query names, as a token of its would make it: a person by user ID, a
  * project's deployment in one environment (production unless it says) on the board's team, a
  * repository's run with what it says of its workflow, branch (main unless it says), and event, or an issuer's token with
- * its claims. A board that verifies tokens itself looks no names up, so a name is a 400.
+ * its claims, made out to the board unless it names an audience. A board that verifies tokens itself looks no names up, so a name is a 400.
  */
 function principalNamed(query: Protocol['explain']['input'], team: string | null, logins: boolean): Known {
   if (query.user !== undefined) {
@@ -175,7 +180,7 @@ function principalNamed(query: Protocol['explain']['input'], team: string | null
   } catch {
     throw badRequest(`an oidc issuer is an https URL, got ${iss}`)
   }
-  return { id: `oidc:${name}:${claims.sub ?? 'explain'}`, kind: 'workflow', handle: claims.sub ?? 'oidc', facts: { issuer: 'oidc', iss, claims } }
+  return { id: `oidc:${name}:${claims.sub ?? 'explain'}`, kind: 'workflow', handle: claims.sub ?? 'oidc', facts: { issuer: 'oidc', iss, claims, ...(query.audience !== undefined ? { audiences: [query.audience] } : {}) } }
 }
 
 /**

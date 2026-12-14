@@ -545,8 +545,9 @@ simple.
 Every request sends `Authorization: Bearer <OIDC JWT>`. **Every token's `aud`
 is the board's URL** (`https://www.example.com/api/board`, as returned by
 discovery), so a token sent to one board can't be replayed anywhere else. That
-includes another board mounted on the same origin. The one exception is `/webhooks/:name`, which is authenticated
-by the platform adapter (see [Sync](#sync)).
+includes another board mounted on the same origin. The exceptions are `/webhooks/:name`, which is authenticated
+by the platform adapter (see [Sync](#sync)), and a token from an issuer a grant names, made out to an audience that grant names
+(see [Server verification](#server-verification)).
 
 In Node, a handle on a board at a URL (`BOARD_URL`, or `vb --url`) finds a
 token in this order, and the first match wins. Outside Node, `board({ fetch })`
@@ -674,7 +675,7 @@ talking to.
   and any other is 403. A board whose verifier is `oidcTokens()` alone takes
   none, so schedules a host's principals made before it switched are revoked.
   A verifier gets the request with `board`, what the board knows that
-  verifying needs (its project, and the OIDC issuers its grants name). A
+  verifying needs (its project, and the OIDC issuers and audiences its grants name). A
   route that takes a cookie checks `Origin` on its writes in userland, since a
   cookie rides along on other sites' requests.
 - **Any other issuer** is trusted only when a grant names it, as an https URL:
@@ -687,6 +688,20 @@ talking to.
   Its principal is `oidc:<issuer host and path>:<sub>`,
   with a `:` or `%` in the issuer part percent-encoded
   (`oidc:ci.test%3A8443:<sub>`), so the ID ends its issuer at the first `:`.
+- **An `oidc` principal may name an `audience`,** for an issuer that can't
+  make a token out to the board's URL (Microsoft Entra ID makes each out to
+  an app registration). board() hands its verifier the audiences its grants
+  name, by issuer (`board.audiences`), and a token from an issuer is verified
+  for the board's URL or one of that issuer's: never another issuer's. A
+  token made out to something other than the board's URL keeps what it was
+  made out to (`audiences`, with the principal a schedule or watcher stores),
+  and fits only an `oidc` principal that names one of them, so naming an
+  audience opens it for that principal's grant alone. A token made out to the
+  board's URL fits the principal with or without one. Once no grant names a
+  token's audience any longer it's a 401, as for an issuer none names. The
+  actor is the same either way: its ID says nothing of the audience. Nothing
+  but the audience keeps such a token from being replayed, so it should be
+  one only the board is given.
 - **Tests** pass `board({ authenticate: oidcTokens(testIssuers) })` in code,
   which points verification at a local test issuer. Verification still runs `jose` against a real JWKS, and
   there's no bypass reachable through env. Local development needs no bypass
@@ -936,7 +951,7 @@ await team.revokeGrant(grant.id)
 - **Principals.** `user` (a person on the team), `project` (a project's
   deployments in its environments), `github` (Actions runs in a repository,
   narrowed by workflow, branch, or event),
-  and `oidc` (an issuer's tokens carrying every claim it names, `sub` always) are one
+  and `oidc` (an issuer's tokens carrying every claim it names, `sub` always, made out to the board's URL or to the `audience` it names) are one
   principal each, and so is `app` (an app on the team, named by slug or client
   ID and kept by client ID). `all-users` (every person on the team),
   `all-projects` (every project on the board's team, in production, preview,
@@ -986,7 +1001,7 @@ await team.revokeGrant(grant.id)
 - **`GET /grants/explain?channel=…`** says which grants decide a channel for
   the caller, or with `manage` at `*` for the principal its query names
   (`user`, `project` and `environment`, `github` and `workflow`, `branch`,
-  `event`, `oidc` and `claim`, or `app`): `{ channel, pattern, over, level,
+  `event`, `oidc` with `claim` and `audience`, or `app`): `{ channel, pattern, over, level,
   grants, capped, can }`, `over` the other patterns its grants name that cover
   the channel, most specific first. A local board has no apps, so nothing
   lets one in there. A `github` query is a run on main

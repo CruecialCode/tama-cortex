@@ -21,7 +21,7 @@ type Stored =
   | { kind: 'user'; userId: string }
   | { kind: 'project'; projectId: string; environments: string[] }
   | { kind: 'github'; repositoryId: string; repository: string; workflow?: string; branch?: string; event?: string }
-  | { kind: 'oidc'; issuer: string; claims: Record<string, string | string[]> }
+  | { kind: 'oidc'; issuer: string; claims: Record<string, string | string[]>; audience?: string }
   | { kind: 'all-users' }
   | { kind: 'all-projects'; environments: string[] }
   | { kind: 'app'; clientId: string }
@@ -38,7 +38,7 @@ export type Who = (
   | { kind: 'user'; userId: string }
   | { kind: 'project'; projectId: string; environment: string }
   | { kind: 'github'; repositoryId: string; repository: string; workflowRef?: string; ref?: string; event?: string }
-  | { kind: 'oidc'; issuer: string; claims: Record<string, string> }
+  | { kind: 'oidc'; issuer: string; claims: Record<string, string>; audiences?: string[] }
   | { kind: 'app'; clientId: string }
 ) & { limit?: Can }
 
@@ -135,7 +135,7 @@ export function fakeGrants(options: {
           const wild = [claims.sub].flat().find((one) => one.includes('*') && subPrefix(one) === null)
           if (wild !== undefined) throw invalid(`a sub's * goes last, after a : or a /: got ${wild}`)
         }
-        return { kind: 'oidc', issuer: input.issuer, claims }
+        return { kind: 'oidc', issuer: input.issuer, claims, ...(input.audience !== undefined ? { audience: input.audience } : {}) }
       }
       case 'app': {
         // A slug or a client ID, kept by client ID.
@@ -210,6 +210,8 @@ export function fakeGrants(options: {
         return (
           who.kind === 'oidc' &&
           who.issuer === principal.issuer &&
+          // A token made out to something other than the API fits only a grant that names it.
+          (who.audiences === undefined || (principal.audience !== undefined && who.audiences.includes(principal.audience))) &&
           Object.entries(principal.claims).every(([name, value]) => {
             const given = who.claims[name]
             if (given === undefined) return false
@@ -376,7 +378,14 @@ export function fakeGrants(options: {
       }
     }
     const issuer = query('oidc')
-    if (issuer !== undefined) return { kind: 'oidc', issuer, claims: Object.fromEntries(url.searchParams.getAll('claim').map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])) }
+    const audience = query('audience')
+    if (issuer !== undefined)
+      return {
+        kind: 'oidc',
+        issuer,
+        claims: Object.fromEntries(url.searchParams.getAll('claim').map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])),
+        ...(audience !== undefined ? { audiences: [audience] } : {}),
+      }
     return null
   }
 

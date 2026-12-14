@@ -614,7 +614,7 @@ A principal is a flag, and repeating flags names several:
 | `--user <email>` | a person on the team, or on a board [behind Tailscale](../03-guides/08-tailnet.md), by their login | |
 | `-p, --project <name\|id>` | a project's deployments | `-e, --environment` |
 | `--github <owner/repo\|id>` | GitHub Actions runs in a repository, by its ID where no project of the team links it | `--workflow`, `--git-branch`, `--event` |
-| `--oidc <issuer>` | an issuer's tokens | `--claim name=value`, `sub` always |
+| `--oidc <issuer>` | an issuer's tokens | `--claim name=value`, `sub` always; `--audience` |
 | `--app <slug\|id>` | an app installed on the team | |
 | `--all-users` | every person on the team | |
 | `--all-projects` | every project's deployments on the team | `-e, --environment` |
@@ -631,7 +631,10 @@ signs tokens for everyone it serves and only `sub` says whose a token is:
 exact, or ending in `*` right after a `:` or `/` to match how one starts, as
 `--claim 'sub=project_path:acme/api:*' --claim project_id=42` does for GitLab
 (quoted, so the shell leaves the `*`). Its other claims narrow it, and a
-repeated claim is any of its values. `--can pattern=permissions` repeats;
+repeated claim is any of its values. Its `--audience` is what its tokens are
+made out to, for an issuer that can't make one out to the board's URL: see
+[how grants combine](../01-board/09-access.md#how-grants-combine).
+`--can pattern=permissions` repeats;
 permissions are a comma-separated list, `all`, or `none`. A board that verifies tokens itself,
 as `vb serve` does, takes IDs: `--user u_123`, `--project prj_123`, and an
 app's client ID.
@@ -711,7 +714,8 @@ created g4  --github acme/web --git-branch main  ci/=post
 `explain` says which grant decides a channel: the pattern that won and those
 it won over, the closest grants there, and what they give. It explains you, or
 with `manage` at `*`, the one `--user`, `--project` (in one `--environment`),
-`--github`, `--oidc`, or `--app` it names. A local board has no apps, so
+`--github`, `--oidc` (with its `--claim`s and `--audience`), or `--app` it
+names. A local board has no apps, so
 nothing lets one in there. A caller that can't list grants sees that
 one decides, not which:
 

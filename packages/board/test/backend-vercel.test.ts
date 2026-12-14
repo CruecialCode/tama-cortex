@@ -5422,6 +5422,14 @@ describe('vercel()', () => {
     expect(await jb.explain('ci/www', { github: 'acme/web', branch: 'dev' })).toMatchObject({ pattern: null, grants: [], can: [] })
     expect(await jb.explain('ci/www', { oidc: 'https://gitlab.com', claims: { sub: 'project_path:acme/api:ref_type:branch:ref:main', project_id: '42' } })).toMatchObject({ pattern: 'ci/', grants: [{ id: grant.id }], can: ['post'] })
     expect(await jb.explain('ci/www', { oidc: 'https://gitlab.com', claims: { sub: 'project_path:acme/api-evil:ref_type:branch:ref:main', project_id: '42' } })).toMatchObject({ pattern: null, grants: [], can: [] })
+    // An issuer's audience goes with it, on the grant and on the token explain asks about.
+    const entra = { kind: 'oidc', issuer: 'https://login.microsoftonline.com/tenant/v2.0', claims: { sub: 'agent' }, audience: 'api://board' } as const
+    const named = (await jb.createGrant({ principals: [entra], can: { 'agents/': ['post'] } })).grant
+    expect(named.principals).toEqual([entra])
+    const token = { oidc: entra.issuer, claims: { sub: 'agent' } }
+    expect(await jb.explain('agents/www', { ...token, audience: 'api://board' })).toMatchObject({ grants: [{ id: named.id }], can: ['post'] })
+    expect(await jb.explain('agents/www', { ...token, audience: 'api://another' })).toMatchObject({ grants: [], can: [] })
+    await expect(jb.updateGrant(named.id, { remove: [{ kind: 'oidc', issuer: entra.issuer, claims: entra.claims }] })).rejects.toMatchObject({ code: 'not_in_grant' })
   })
 
   it("says what an API that takes no GitHub or OIDC principal answers, in its own words and nothing else", async () => {

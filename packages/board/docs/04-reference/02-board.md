@@ -720,7 +720,7 @@ none, judged together, so the lock goes with the grant that keeps you in;
 `lockMeOut` goes ahead without one.
 `explain` says which grants decide a channel, and what they give, for you or,
 with `manage` at `*`, for `{ user }`, `{ project, environment }`, `{ github,
-workflow, branch, event }`, `{ oidc, claims }`, or `{ app }`. A local board has
+workflow, branch, event }`, `{ oidc, claims, audience }`, or `{ app }`. A local board has
 no apps, so it explains one as nothing letting it in.
 The principal's type is `ExplainPrincipal`, exported from `@vercel/board`, for
 a form that asks about someone.
