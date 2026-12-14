@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { connector, githubEvents } from '../src/sync/connect.ts'
-import { into } from '../src/sync/fn.ts'
+import { into, type SyncFn } from '../src/sync/fn.ts'
 import { BOARD_URL, caller, personToken, PROJECT_ID, testBoard, testKeys, triggerToken, VERCEL_ISS } from './harness.ts'
 
 // Vercel's issuer, as the network serves it: its discovery document and its keys. Nothing else is reachable,
@@ -25,8 +25,8 @@ afterAll(() => {
 
 type Message = { id: string; text: string; re: string | null; labels: Record<string, string>; author: { name: string } | null; deleted: boolean; origin: { context: string | null } | null }
 
-async function setup() {
-  const board = testBoard({ sync: { github: connector('github/acme', into('prs'), { read: githubEvents }) } })
+async function setup(fn: SyncFn = into('prs')) {
+  const board = testBoard({ sync: { github: connector('github/acme', fn, { read: githubEvents }) } })
   const call = caller(board.fetch, await personToken())
   let sent = 0
   /** A GitHub webhook as Connect forwards it: GitHub's body, Connect's token, and GitHub's own delivery ID and event name as what Connect names it with. */
@@ -300,6 +300,29 @@ it("keeps a comment's newer text when two of its edits come in reverse, after it
   await forward('issue_comment', commented(502, 'Done.', { comment: { id: 502, body: 'Done.', user: grace, updated_at: '2026-03-01T10:31:00Z' } }))
   await landed(4)
   expect((await read()).find(({ id }) => id === reply!.id)?.text).toBe('Can we split this in three?')
+})
+
+it('takes off a label its sync function unsets, whatever the event says of it', async () => {
+  // A sync function that, once asked, keeps `state` off every root it imports to.
+  let unset: string[] = []
+  const { forward, landed, read } = await setup(async (sync) => {
+    if (sync.direction === 'in') await sync.import('prs', { unset })
+  })
+  await forward('pull_request', { ...opened, pull_request: pr({ updated_at: at(0) }) })
+  await landed(1)
+  expect((await read())[0]!.labels.state).toBe('open')
+  unset = ['state']
+  await forward('pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: 'b'.repeat(40) }, updated_at: at(5) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.head).toBe('b'.repeat(40)))
+  expect((await read())[0]!.labels.state).toBeUndefined()
+  // Back on, then off again for a comment, whose webhook says where the PR stands only in passing.
+  unset = []
+  await forward('pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: 'c'.repeat(40) }, updated_at: at(10) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.state).toBe('open'))
+  unset = ['state']
+  await forward('issue_comment', commented(501, 'Can we split this?'))
+  await landed(2)
+  expect((await read())[0]!.labels.state).toBeUndefined()
 })
 
 it("lands a PR's title, a comment, and a review as text that mentions no one on the board", async () => {

@@ -893,7 +893,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           const stale = (key: string) => !(key in (overrides.labels ?? {})) && !current(key) && !(key in (event.defaults ?? {}) && !(key in (root?.labels ?? {})))
           const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value && !stale(key)))
           const unset = Object.keys(root?.labels ?? {}).filter(
-            (key) => !(key in desired) && !(key in (event.defaults ?? {})) && (overrides.unset?.includes(key) || ((unsets.includes(key) || owned(key)) && current(key))),
+            // A sync function's own `unset` goes first: what the event says in passing never keeps a key it takes off.
+            (key) => !(key in desired) && (overrides.unset?.includes(key) || (!(key in (event.defaults ?? {})) && (unsets.includes(key) || owned(key)) && current(key))),
           )
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
