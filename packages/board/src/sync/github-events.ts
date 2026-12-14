@@ -357,19 +357,17 @@ function eventsOf(delivery: ConnectDelivery, channel: string): ExternalEvent[] {
       const text = typeof comment.body === 'string' ? comment.body.trim() : ''
       // A comment on a line of code says which.
       const context = review && comment.path ? (comment.line ? `${comment.path}:${comment.line}` : comment.path) : null
+      // A PR or issue that opened before its events came here gets its root from what the comment says of it. An edit
+      // and a delete carry it as a new comment does, since either can come before its comment and its PR's every event.
+      const root: ExternalEvent = { kind: 'lifecycle', ...at(subject.number), author: author(subject.user), ...commentedOn({ ...subject, number: subject.number }, review || isObject(subject.pull_request), repo.full_name) }
       switch (body.action) {
         case 'created':
-          if (!text) return []
-          return [
-            // A PR or issue that opened before its events came here gets its root from what the comment says of it.
-            { kind: 'lifecycle', ...at(subject.number), author: author(subject.user), ...commentedOn({ ...subject, number: subject.number }, review || isObject(subject.pull_request), repo.full_name) },
-            { kind: 'message', ...where, message, isRoot: false, text, context, author: author(comment.user) },
-          ]
+          return text ? [root, { kind: 'message', ...where, message, isRoot: false, text, context, author: author(comment.user) }] : []
         case 'edited':
           // An edit can come before its comment, which it then lands: it says all a comment does.
-          return text ? [{ kind: 'edited', ...where, message, text, context, author: author(comment.user) }] : []
+          return text ? [root, { kind: 'edited', ...where, message, text, context, author: author(comment.user) }] : []
         case 'deleted':
-          return [{ kind: 'deleted', ...where, message }]
+          return [root, { kind: 'deleted', ...where, message }]
         default:
           return []
       }

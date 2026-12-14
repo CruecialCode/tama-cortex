@@ -159,9 +159,11 @@ which only a review with a verdict moves. A comment's reply keeps its own
 `updated`, so an edit older than the one it shows changes nothing. An edit that
 comes before its comment lands the comment, edited, and a delete that comes
 first leaves a deleted reply where it would be, as a delete in order does: the
-comment, when it comes, lands nothing. A comment's
-webhook carries the PR without its draft or its head, so what it says of the
-labels lands only when it isn't older than `updated`, and moves no time.
+comment, when it comes, lands nothing. Either one opens the PR's thread from
+what its webhook says of the PR when it comes before the PR's other events, as
+a new comment does. A comment's webhook carries the PR without its draft or
+its head, so what it says of the labels lands only when it isn't older than
+`updated`, and moves no time.
 
 A root holds the latest verdict only, so dismissing it leaves none, not the one
 before it: ada asks for changes, grace approves, grace's approval is dismissed,

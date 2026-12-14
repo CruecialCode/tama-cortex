@@ -420,6 +420,71 @@ it('lands no comment whose delete came before it', async () => {
   expect(messages.some(({ text }) => text.includes('split'))).toBe(false)
 })
 
+/** A comment on acme/web#7 by grace as `name`'s webhook carries it: on the PR as an issue, or on a line of its code. */
+const commentOn = (name: string, action: string, id: number, body: string, updated: string) =>
+  name === 'issue_comment'
+    ? { action, comment: { id, body, user: grace, updated_at: updated }, issue: prAsIssue(), repository: web, sender: grace }
+    : { action, comment: { id, body, user: grace, path: 'src/auth.ts', line: 42, updated_at: updated }, pull_request: pr(), repository: web, sender: grace }
+const COMMENTS = [['issue_comment', null], ['pull_request_review_comment', 'src/auth.ts:42']] as const
+
+it.each(COMMENTS)("lands a %s's edit that comes before the comment and every other event of its PR, in one thread, with the edited text", async (name, context) => {
+  const { forward, landed, read } = await setup()
+  // Written at :01 and edited at :10, and the edit came first: the board has nothing of the PR yet.
+  await forward(name, commentOn(name, 'edited', 501, 'Can we split this in two?', at(10)))
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  // Pushed at :20: the PR's own event, which comes last, is in the same thread.
+  await forward('pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: 'b'.repeat(40) }, updated_at: at(20) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read())[0]!.labels.head).toBe('b'.repeat(40)))
+  await forward(name, commentOn(name, 'created', 502, 'Done.', at(21)))
+  const [root, reply, done] = await landed(3)
+  expect([root!.text, root!.re, root!.author?.name]).toEqual([`PR #7: Cache the session\n${URL7}`, null, 'ada'])
+  expect([reply!.text, reply!.re, reply!.author?.name, reply!.deleted, reply!.origin?.context]).toEqual(['Can we split this in two?', root!.id, 'grace', false, context])
+  expect([done!.text, done!.re]).toEqual(['Done.', root!.id])
+  expect((await read()).some(({ text }) => text === 'Can we split this?')).toBe(false)
+})
+
+it.each(COMMENTS)("lands no %s whose delete came before it and every other event of its PR, and leaves the thread an in-order delete does", async (name) => {
+  const { forward, read } = await setup()
+  await forward(name, commentOn(name, 'deleted', 501, 'Can we split this?', at(1)))
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  // The PR opened before the sync came, and closes now: the close comes last, into the same thread.
+  await forward('pull_request', { action: 'closed', pull_request: pr({ state: 'closed', merged: true, updated_at: at(20) }), repository: web, sender: ada })
+  await vi.waitFor(async () => expect((await read()).some(({ text }) => text === 'merged by ada')).toBe(true))
+  const messages = await read()
+  // The root, and the comment's deleted reply where it would be, as a comment made and deleted in order leaves.
+  expect(messages.map(({ re, deleted }) => [re === null, deleted])).toEqual([[true, false], [false, true], [false, false]])
+  expect(messages[0]!.labels).toMatchObject({ pr: 'acme/web#7', state: 'merged' })
+  expect(messages.filter(({ deleted }) => !deleted).map(({ text }) => text)).toEqual([`PR #7: Cache the session\n${URL7}`, 'merged by ada'])
+  expect(messages.every(({ re }) => re === null || re === messages[0]!.id)).toBe(true)
+  expect(messages.some(({ text }) => text.includes('split'))).toBe(false)
+})
+
+it("lands a comment's early edit as the comment would when its sync function lands no PR's root", async () => {
+  // A sync function that lands comments alone: a comment with no root is a root itself.
+  const { forward, landed, read } = await setup(async (sync) => {
+    if (sync.direction === 'in' && sync.event.kind !== 'lifecycle') await sync.import('prs')
+  })
+  await forward('issue_comment', commentOn('issue_comment', 'edited', 501, 'Can we split this in two?', at(10)))
+  await forward('issue_comment', commentOn('issue_comment', 'created', 501, 'Can we split this?', at(1)))
+  await forward('issue_comment', commentOn('issue_comment', 'created', 502, 'Done.', at(11)))
+  const [first, done] = await landed(2)
+  expect([first!.text, first!.re, first!.author?.name]).toEqual(['Can we split this in two?', null, 'grace'])
+  expect([done!.text, done!.re]).toEqual(['Done.', first!.id])
+  expect((await read()).some(({ text }) => text === 'Can we split this?')).toBe(false)
+})
+
+it("lands no comment whose delete came first when its sync function lands no PR's root, as a delete in order leaves it", async () => {
+  const { forward, landed } = await setup(async (sync) => {
+    if (sync.direction === 'in' && sync.event.kind !== 'lifecycle') await sync.import('prs')
+  })
+  await forward('issue_comment', commentOn('issue_comment', 'deleted', 501, 'Can we split this?', at(1)))
+  await forward('issue_comment', commentOn('issue_comment', 'created', 501, 'Can we split this?', at(1)))
+  await forward('issue_comment', commentOn('issue_comment', 'created', 502, 'Done.', at(11)))
+  const [first, done] = await landed(2)
+  expect([first!.re, first!.deleted, first!.text.includes('split')]).toEqual([null, true, false])
+  expect([done!.text, done!.re, done!.deleted]).toEqual(['Done.', first!.id, false])
+})
+
 it("lands a PR's title, a comment, and a review as text that mentions no one on the board", async () => {
   const { forward, landed, call } = await setup()
   const me = (await call('GET', '/me')).body.actor as string
