@@ -387,6 +387,39 @@ it('takes off a label its sync function unsets, whatever the event says of it', 
   expect((await read())[0]!.labels.state).toBeUndefined()
 })
 
+it("lands a comment's edit that comes before the comment, once, with the edited text", async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', opened)
+  await landed(1)
+  const comment = (body: string, updated: string) => ({ id: 501, body, user: grace, updated_at: updated })
+  // Written at :01 and edited at :10, and the edit came first.
+  await forward('issue_comment', { ...commented(501, ''), action: 'edited', comment: comment('Can we split this in two?', at(10)) })
+  await forward('issue_comment', commented(501, '', { comment: comment('Can we split this?', at(1)) }))
+  await forward('issue_comment', commented(502, 'Done.'))
+  const [root, reply, done] = await landed(3)
+  expect([reply!.text, reply!.re, reply!.author?.name, reply!.deleted]).toEqual(['Can we split this in two?', root!.id, 'grace', false])
+  expect(done!.text).toBe('Done.')
+  // An edit older than the one it shows changes nothing, here too.
+  await forward('issue_comment', { ...commented(501, ''), action: 'edited', comment: comment('Can we split this in three?', at(5)) })
+  await forward('issue_comment', commented(503, 'Thanks.'))
+  await landed(4)
+  expect((await read())[1]!.text).toBe('Can we split this in two?')
+})
+
+it('lands no comment whose delete came before it', async () => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', opened)
+  await landed(1)
+  const comment = { id: 501, body: 'Can we split this?', user: grace, updated_at: at(1) }
+  await forward('issue_comment', { ...commented(501, ''), action: 'deleted', comment })
+  await forward('issue_comment', commented(501, '', { comment }))
+  await forward('issue_comment', commented(502, 'Done.'))
+  await vi.waitFor(async () => expect((await read()).some(({ text }) => text === 'Done.')).toBe(true))
+  const messages = await read()
+  expect(messages.filter(({ deleted }) => !deleted).map(({ text }) => text)).toEqual([`PR #7: Cache the session\n${URL7}`, 'Done.'])
+  expect(messages.some(({ text }) => text.includes('split'))).toBe(false)
+})
+
 it("lands a PR's title, a comment, and a review as text that mentions no one on the board", async () => {
   const { forward, landed, call } = await setup()
   const me = (await call('GET', '/me')).body.actor as string
@@ -418,8 +451,14 @@ it("lands a comment on a line of code as a reply in its PR's thread, with its fi
   })
   const [root, reply] = await landed(2)
   expect([reply!.text, reply!.re, reply!.author?.name]).toEqual(['This leaks the token.', root!.id, 'grace'])
-  // Which line it is on is kept with it.
+  // Which line it is on is kept with it, also by an edit that came before its comment.
   expect(reply!.origin?.context).toBe('src/auth.ts:42')
+  await forward('pull_request_review_comment', {
+    action: 'edited', comment: { id: 602, body: 'This logs the token.', user: grace, path: 'src/auth.ts', line: 50, updated_at: at(10) },
+    pull_request: pr(), repository: web, sender: grace,
+  })
+  const [, , edited] = await landed(3)
+  expect([edited!.text, edited!.origin?.context]).toEqual(['This logs the token.', 'src/auth.ts:50'])
 })
 
 it("follows a comment's edit, and its delete", async () => {

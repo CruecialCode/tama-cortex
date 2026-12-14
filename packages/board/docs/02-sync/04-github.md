@@ -156,7 +156,10 @@ keeps one in `updated.title`, which only a rename, or the event that made the
 root, moves: a rename that comes after a newer label change still lands, and an
 older rename never does. The verdict keeps its review's in `updated.review`,
 which only a review with a verdict moves. A comment's reply keeps its own
-`updated`, so an edit older than the one it shows changes nothing. A comment's
+`updated`, so an edit older than the one it shows changes nothing. An edit that
+comes before its comment lands the comment, edited, and a delete that comes
+first leaves a deleted reply where it would be, as a delete in order does: the
+comment, when it comes, lands nothing. A comment's
 webhook carries the PR without its draft or its head, so what it says of the
 labels lands only when it isn't older than `updated`, and moves no time.
 

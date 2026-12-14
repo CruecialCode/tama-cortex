@@ -3626,7 +3626,10 @@ vb read issues --label tag.bug                     # issues labeled bug
   only a rename or the event that made the root moves, and the verdict by
   `updated.review`, which only a review with a verdict moves. A comment's
   webhook has no draft or head, so what it says lands only when it isn't older
-  than `updated`, and moves no time.
+  than `updated`, and moves no time. A comment's reply keeps its own
+  `updated`; an edit that comes before its comment lands it, edited, and a
+  delete that comes first leaves a tombstone where it would be, so the comment
+  lands nothing when it comes.
 
 - **Label changes are ordinary `labels.changed` events,** attributed to the
   GitHub actor who caused them. The before/after filter rule means a PR leaving

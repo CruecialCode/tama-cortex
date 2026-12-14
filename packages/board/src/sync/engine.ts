@@ -837,9 +837,29 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       case 'deleted':
       case 'reaction': {
         const id = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
-        if (id === null) return { root: rootId ?? null, message: null }
         const author: ExternalAuthor = 'author' in event ? event.author : { id: `${key}:system`, handle: platform.platform, name: platform.platform, avatar: null, isBot: true }
         const origin = { thread: event.subthread ?? event.thread, message: event.message }
+        if (id === null) {
+          // A platform that times its events (`updated`) can send an edit or a delete before the message itself. The edit
+          // carries the whole message, so it lands it, edited; a delete lands a tombstone, the deleted reply an in-order
+          // delete leaves. Either way the message, when it comes, finds its copy and lands nothing. No other record is
+          // kept: the tombstone is where the message would be, one per message, and holds nothing.
+          if (event.kind === 'reaction' || event.updated === undefined || rootId === undefined || (event.kind === 'edited' && event.linksOnly)) return { root: rootId ?? null, message: null }
+          const at = { channel: event.channel, thread: event.thread, subthread: event.subthread, message: event.message }
+          if (event.kind === 'edited') {
+            const links = await resolveLinks(platform, event.links ?? [], origin, synced?.channel ?? channel, 0)
+            return result(await post({
+              author: event.author, re: rootId, text: clampText(overrides.text ?? event.text), labels: { updated: event.updated },
+              ...(links.length ? { links } : {}), ...(event.mentioned?.length ? { mentioned: event.mentioned } : {}),
+              ...(overrides.noSync ? { noSync: true } : {}),
+              origin: { ...at, context: event.context ?? null }, id: await writeId(0),
+            }))
+          }
+          // Kept on the board: no platform gets a message that's already gone.
+          const tombstone = await post({ author, re: rootId, text: '', noSync: true, origin: { ...at, context: null }, id: await writeId(0) })
+          await call('syncImport', { op: 'delete', author, from: key, origin })
+          return { root: rootId, message: tombstone.id }
+        }
         // An edit or a delete older than the edit the message was last written from came late: what it says is gone.
         const updated = event.kind === 'reaction' ? undefined : event.updated
         const known = updated === undefined ? undefined : await messageOf(id)

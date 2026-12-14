@@ -149,14 +149,23 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     linksOnly: z.boolean().optional(),
     /** As a message's: who its text now mentions. */
     mentioned: z.array(MentionedUser).max(MENTIONED_PER_MESSAGE_MAX).optional(),
-    /** An edit older than the one the message was last edited from is skipped. */
+    /**
+     * An edit older than the one the message was last edited from is skipped. With a time, the
+     * platform can send an edit before its message: one for a message the board hasn't seen lands it,
+     * with this text, so the message, when it comes, lands nothing.
+     */
     updated: Updated,
+    /** As a message's, for an edit that lands it. */
+    context: z.string().nullable().optional(),
   }),
   z.object({
     kind: z.literal('deleted'),
     ...ExternalLocation.shape,
     message: z.string(),
-    /** As an edit's. */
+    /**
+     * As an edit's. With a time, a delete of a message the board hasn't seen lands a tombstone where
+     * it would be, a deleted reply as the message deleted in order leaves, so it never lands.
+     */
     updated: Updated,
   }),
   z.object({
