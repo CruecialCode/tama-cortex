@@ -65,66 +65,49 @@ const aboutPull = (pr: Pull) => ({ ...(pr.updated_at ? { updated: pr.updated_at 
 /** Where a PR stands, as its webhook says it: `draft`, `open`, `merged`, or `closed`. */
 const pullState = (pr: Pull) => (pr.state === 'closed' ? ((pr.merged ?? Boolean(pr.merged_at)) ? 'merged' : 'closed') : pr.draft ? 'draft' : 'open')
 
+/** What a PR is and where it stands, as every webhook that carries it says: its labels and assignees are added beside. */
+const pullLabels = (body: Record<string, unknown>, pr: Pull): Record<string, string> => ({
+  pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`,
+  // The commit the PR is at, so a watcher can tell which commit it judged and notice when that's no longer it.
+  ...(pr.head?.sha ? { head: pr.head.sha } : {}),
+  state: pullState(pr),
+})
+
 /** Maps a raw `pull_request`, `pull_request_review`, or `issues` webhook to a lifecycle event. */
 export function lifecycle(name: string, body: Record<string, unknown>): { lifecycle: Lifecycle; number: number; user: User } | null {
   const action = String(body.action ?? '')
   const sender = body.sender as User | undefined
   if (name === 'pull_request') {
     const pr = body.pull_request as Pull
-    // The commit the PR is at, so a watcher can tell which commit it judged and notice when that's no longer it.
     const sha = pr.head?.sha
-    const head: Record<string, string> = sha ? { head: sha } : {}
-    const pr_label = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...head }
     const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[], ...aboutPull(pr) }
-    // A root a later event opens, for a PR whose `opened` never came, says what the PR is and where it stands without
-    // ever taking back what the board already has: the event that said it first knew better.
-    const known = { ...pr_label, state: pullState(pr) }
-    if (TAG_ACTIONS.includes(action))
-      return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: `pr.${action}`, labels: {}, reply: null, createRoot: false } }
+    // Every action carries the whole PR, so each says where it stands, its head, labels, and assignees: an older one that
+    // comes after it changes none of them. Its title is the root's only from a rename, which goes by a clock of its own.
+    const now = { number: pr.number, user: sender ?? {}, labels: pullLabels(body, action === 'closed' ? { state: 'closed', ...pr } : pr) }
+    const about = (type: string, more: { reply?: string; createRoot?: boolean; owns?: string[]; retitled?: true } = {}) =>
+      ({ number: now.number, user: now.user, lifecycle: { ...base, type, labels: now.labels, reply: more.reply ?? null, createRoot: more.createRoot ?? false, ...(more.retitled ? { retitled: true } : {}), ...(more.owns ? { owns: more.owns } : {}) } })
+    if (TAG_ACTIONS.includes(action)) return about(`pr.${action}`)
     switch (action) {
       case 'opened':
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          lifecycle: { ...base, type: 'pr.opened', labels: { ...pr_label, state: pr.draft ? 'draft' : 'open' }, reply: null, createRoot: true },
-        }
+        return about('pr.opened', { createRoot: true })
       // A new title is the root's; an edit to only the description isn't on the board.
       case 'edited':
         if (!(body.changes as { title?: unknown } | undefined)?.title) return null
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.edited', labels: {}, reply: null, createRoot: false, retitled: true } }
-      // New commits: only `head` changes, with no reply, since GitHub's own timeline already lists the pushes.
+        return about('pr.edited', { retitled: true })
+      // New commits: with no reply, since GitHub's own timeline already lists the pushes.
       case 'synchronize':
         if (!sha) return null
         // The last commit's CI results aren't this one's.
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          lifecycle: { ...base, type: 'pr.synchronized', labels: head, defaults: known, reply: null, createRoot: true, owns: [ciPrefix((body.repository as { id: number }).id, pr.number)] },
-        }
+        return about('pr.synchronized', { createRoot: true, owns: [ciPrefix((body.repository as { id: number }).id, pr.number)] })
       case 'ready_for_review':
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.ready', labels: { ...pr_label, state: 'open' }, reply: null, createRoot: true } }
+        return about('pr.ready', { createRoot: true })
       case 'converted_to_draft':
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.draft', labels: { state: 'draft' }, reply: null, createRoot: false } }
+        return about('pr.draft')
+      // A draft closed and reopened is still a draft.
       case 'reopened':
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          // A draft closed and reopened is still a draft.
-          lifecycle: { ...base, type: 'pr.reopened', labels: { ...pr_label, state: pr.draft ? 'draft' : 'open' }, reply: `reopened by ${sender?.login ?? 'someone'}`, createRoot: true },
-        }
+        return about('pr.reopened', { reply: `reopened by ${sender?.login ?? 'someone'}`, createRoot: true })
       case 'closed':
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          lifecycle: {
-            ...base,
-            type: 'pr.closed',
-            labels: { state: pr.merged ? 'merged' : 'closed' },
-            defaults: known,
-            reply: `${pr.merged ? 'merged' : 'closed'} by ${sender?.login ?? 'someone'}`,
-            createRoot: true,
-          },
-        }
+        return about('pr.closed', { reply: `${pr.merged ? 'merged' : 'closed'} by ${sender?.login ?? 'someone'}`, createRoot: true })
       default:
         return null
     }
@@ -138,9 +121,9 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
     // and it is that review's, by its ID, so dismissing an older review leaves it. A review with no verdict moves none.
     const id = typeof review.id === 'number' ? String(review.id) : undefined
     const keys = ['review', 'review.by']
+    // A review's webhook carries the whole PR too: it says all of it, as a `pull_request` one does.
     const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, ...aboutPull(pr) }
-    // A review opens the thread of a PR the board hasn't seen, as it was when reviewed; it moves none it has.
-    const defaults = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...(pr.head?.sha ? { head: pr.head.sha } : {}), state: pullState(pr) }
+    const now = pullLabels(body, pr)
     // A dismissal takes back the verdict only while it's still the dismissed review's. One that comes before its review
     // opens the thread, so that the review, when it comes, finds it was dismissed.
     if (action === 'dismissed')
@@ -152,8 +135,7 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
           // Without its review's ID, which GitHub always sends, a dismissal can't tell whose verdict is on the root: it takes back whichever is.
           ...(id === undefined ? {} : { part: { name: 'review', updated: review.submitted_at ?? '', keys, id, dismissed: true as const } }),
           type: 'review.dismissed',
-          labels: {},
-          defaults,
+          labels: now,
           unset: keys,
           reply: null,
           createRoot: true,
@@ -170,8 +152,7 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
         ...base,
         ...(verdict && review.submitted_at ? { part: { name: 'review', updated: review.submitted_at, keys: [...keys, 'review.id'], ...(id === undefined ? {} : { id }) } } : {}),
         type: 'review.submitted',
-        labels: verdict ? { review: state, ...(reviewer?.login ? { 'review.by': reviewer.login } : {}) } : {},
-        defaults,
+        labels: { ...now, ...(verdict ? { review: state, ...(reviewer?.login ? { 'review.by': reviewer.login } : {}) } : {}) },
         // A verdict replaces all of the last one's: who gave it and which review it was too, said or not.
         unset: verdict ? ['review.by', 'review.id'] : [],
         reply: text,
@@ -180,19 +161,17 @@ export function lifecycle(name: string, body: Record<string, unknown>): { lifecy
     }
   }
   if (name === 'issues') {
-    const issue = body.issue as { number: number; title: string; html_url: string; updated_at?: string }
-    const label = { issue: `${(body.repository as { full_name: string }).full_name}#${issue.number}` }
+    const issue = body.issue as { number: number; title: string; html_url: string; state?: string; updated_at?: string }
     const base = { title: `Issue #${issue.number}: ${issue.title}`, url: issue.html_url, unset: [] as string[], ...(issue.updated_at ? { updated: issue.updated_at } : {}) }
-    if (TAG_ACTIONS.includes(action))
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: `issue.${action}`, labels: {}, reply: null, createRoot: false } }
-    if (action === 'opened')
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.opened', labels: { ...label, state: 'open' }, reply: null, createRoot: true } }
-    if (action === 'edited' && (body.changes as { title?: unknown } | undefined)?.title)
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.edited', labels: {}, reply: null, createRoot: false, retitled: true } }
-    if (action === 'closed')
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.closed', labels: { state: 'closed' }, reply: `closed by ${sender?.login ?? 'someone'}`, createRoot: false } }
-    if (action === 'reopened')
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.reopened', labels: { ...label, state: 'open' }, reply: `reopened by ${sender?.login ?? 'someone'}`, createRoot: true } }
+    // As a PR's: every action carries the whole issue, so each says where it stands and its labels and assignees.
+    const labels = { issue: `${(body.repository as { full_name: string }).full_name}#${issue.number}`, state: (issue.state ?? (action === 'closed' ? 'closed' : 'open')) === 'closed' ? 'closed' : 'open' }
+    const about = (type: string, reply: string | null, createRoot: boolean, retitled = false) =>
+      ({ number: issue.number, user: sender ?? {}, lifecycle: { ...base, type, labels, reply, createRoot, ...(retitled ? { retitled: true } : {}) } })
+    if (TAG_ACTIONS.includes(action)) return about(`issue.${action}`, null, false)
+    if (action === 'opened') return about('issue.opened', null, true)
+    if (action === 'edited' && (body.changes as { title?: unknown } | undefined)?.title) return about('issue.edited', null, false, true)
+    if (action === 'closed') return about('issue.closed', `closed by ${sender?.login ?? 'someone'}`, false)
+    if (action === 'reopened') return about('issue.reopened', `reopened by ${sender?.login ?? 'someone'}`, true)
   }
   return null
 }
@@ -309,7 +288,9 @@ function commentedOn(subject: Subject & { number: number }, pull: boolean, repo:
     defaults: { state },
     unset: [],
     owns: ownedBy(subject),
-    ...(subject.updated_at ? { updated: subject.updated_at } : {}),
+    // It doesn't carry all of the PR (a comment's issue has no draft and no head), so it moves no clock: an older
+    // event that says the rest still lands after it.
+    ...(subject.updated_at ? { updated: subject.updated_at, partial: true as const } : {}),
     reply: null,
     createRoot: true,
   }

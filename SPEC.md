@@ -3576,7 +3576,7 @@ the GitHub App's webhooks:
 | `pr.opened` | A root, labeled `pr=owner/repo#123` and `state=open` or `state=draft`, joined to the PR thread |
 | `pr.ready`, `pr.draft` | Updates `state` (`open`, `draft`). A ready PR the board hasn't seen gets its root |
 | `pr.reopened` | A reply ("reopened by ada"), and `state=open` or `state=draft` |
-| `pr.synchronized` | New commits: updates `head` and unsets the PR's `ci.<repo ID>-<number>.*`. No reply, and no root for a PR the board hasn't seen |
+| `pr.synchronized` | New commits: updates `head` and unsets the PR's `ci.<repo ID>-<number>.*`. No reply. A PR the board hasn't seen gets its root |
 | `ci.failed` | A completed `workflow_run` that failed, timed out, or didn't start, on each PR in its `pull_requests` whose head is the run's commit: a reply from `github-actions[bot]` ("check failed on www#123 at a1b2c3d: <run link>") and `ci.<repo ID>-<number>.<workflow file>=<conclusion>` (`ci.1001-123.check` for PR #123's `.github/workflows/check.yml`, in the repo with ID 1001). No root for a PR the board hasn't seen |
 | `ci.passed` | The same for a run that succeeded: unsets `ci.<repo ID>-<number>.<workflow file>`. No reply. Other conclusions (`cancelled`, `skipped`, `neutral`) change nothing |
 | `issue.opened` | A root, labeled `issue=owner/repo#45` and `state=open` |
@@ -3618,12 +3618,22 @@ vb read issues --label tag.bug                     # issues labeled bug
 - **A label change that changes nothing writes nothing.** GitHub follows an
   issue opened with labels by a `labeled` event for each; those don't wake
   anyone.
+- **A late event doesn't undo a newer one.** GitHub doesn't keep its webhooks
+  in order. Each PR, review, and issue event carries the whole PR or issue, so
+  each sets `state`, `head`, `tag.*`, and `assignee.*` as they were then, and the
+  root keeps that time (`updated_at`) in `updated`: an older event changes none
+  of them and still posts its reply. The title goes by `updated.title`, which
+  only a rename or the event that made the root moves, and the verdict by
+  `updated.review`, which only a review with a verdict moves. A comment's
+  webhook has no draft or head, so what it says lands only when it isn't older
+  than `updated`, and moves no time.
 
 - **Label changes are ordinary `labels.changed` events,** attributed to the
   GitHub actor who caused them. The before/after filter rule means a PR leaving
   `state=open` is delivered to anyone watching that view.
-- **The mirror owns `state`, `review`, `tag.*`, and `assignee.*` on GitHub
-  roots.** If someone changes them on the board, the next GitHub event
+- **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`,
+  `review.dismissed`, `updated`, `updated.title`, `updated.review`, `tag.*`,
+  and `assignee.*` on GitHub roots.** If someone changes them on the board, the next GitHub event
   overwrites them.
 - **Board labels never sync out to platforms.**
 - **Repo functions control whether defaults run.** `sync.import(channel)`

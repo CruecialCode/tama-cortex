@@ -190,13 +190,24 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     reply: z.string().nullable(),
     /** Create the root if the board hasn't seen this thread. */
     createRoot: z.boolean(),
-    /** The thread's title or body changed on the platform: a root that came from it says the new one. */
+    /**
+     * The thread's title or body changed on the platform: a root that came from it says the new one,
+     * unless its `updated.title` is newer. A root keeps that time from the rename it last said, or from
+     * the event that made it.
+     */
     retitled: z.boolean().optional(),
     /**
-     * When the PR or issue was last changed as this event tells it: an event older than the one its
-     * root's labels or title were last written from changes neither, and still posts its reply.
+     * When the PR or issue was last changed as this event tells it, kept in the root's `updated`. An
+     * event says all of the labels it carries as they are then, so one older than the root's `updated`
+     * changes none of them, and still posts its reply: the newer one said them all.
      */
     updated: Updated,
+    /**
+     * The event carries only part of its thread (a comment's issue has no draft and no head): what it
+     * says applies unless it's older than the root's `updated`, which it leaves as it is, so an older
+     * event that carries the rest still lands after it.
+     */
+    partial: z.literal(true).optional(),
     /**
      * Something on the thread with a time of its own, as a review is: the root's labels under `keys`
      * go by its time, kept in the root's `updated.<name>` label, and not by `updated`. So a review

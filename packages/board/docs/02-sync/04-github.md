@@ -139,19 +139,26 @@ issue. Resolving review conversations isn't synced.
 | `comment` | A reply: issue comments, PR comments, and inline review comments. Edits and deletes sync too |
 
 `pr.ready`, `pr.reopened`, `pr.synchronized`, `pr.closed`, `review.submitted`,
-and `issue.reopened` create the root if the board hasn't seen the PR or issue
-yet, by whoever opened it, with the state the event says it's in. On a root
-that's there, what they say of the PR in passing (a review's PR is open) sets
-only labels it doesn't have yet. Each reply and label change is attributed to
-the GitHub user who caused it.
+`review.dismissed`, and `issue.reopened` create the root if the board hasn't
+seen the PR or issue yet, by whoever opened it. Each reply and label change is
+attributed to the GitHub user who caused it.
 
 GitHub doesn't send its events in order, and a late one doesn't undo a newer
-one. Each root keeps the PR's or issue's `updated_at` from the event it was
-last written from in `updated`, and its latest review's in `updated.review`.
-An event older than that changes no labels and no title, and still posts its
-reply: a `reopened` that comes after a newer close leaves the PR closed. A
-comment's reply keeps its own `updated`, so an edit older than the one it shows
-changes nothing, whatever the PR did since.
+one. Each PR, review, and issue event carries the whole PR or issue, so each
+sets `state`, `head`, `tag.*`, and `assignee.*` as they were when it was sent,
+and the root keeps that time, GitHub's `updated_at`, in `updated`. An event
+older than that changes none of them, and still posts its reply: a `closed` that
+comes after a newer label change leaves the PR closed, since the label change
+said so too, and a `reopened` that comes after a newer close leaves it closed.
+
+Other events move `updated`, so three things keep times of their own. The title
+keeps one in `updated.title`, which only a rename, or the event that made the
+root, moves: a rename that comes after a newer label change still lands, and an
+older rename never does. The verdict keeps its review's in `updated.review`,
+which only a review with a verdict moves. A comment's reply keeps its own
+`updated`, so an edit older than the one it shows changes nothing. A comment's
+webhook carries the PR without its draft or its head, so what it says of the
+labels lands only when it isn't older than `updated`, and moves no time.
 
 A root holds the latest verdict only, so dismissing it leaves none, not the one
 before it: ada asks for changes, grace approves, grace's approval is dismissed,
@@ -197,7 +204,7 @@ is the PR's whole conversation. Label changes are ordinary events: a PR leaving
   assignees with each event, so the mirror sets those and unsets any `tag.*` or
   `assignee.*` key GitHub doesn't have. A missed `unlabeled` heals on the next
   event, and a label change that changes nothing writes nothing.
-- **The mirror owns `state`, `review`, `review.by`, `review.id`, `review.dismissed`, `updated`, `updated.review`, `tag.*`, and `assignee.*`** on GitHub roots.
+- **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`, `review.dismissed`, `updated`, `updated.title`, `updated.review`, `tag.*`, and `assignee.*`** on GitHub roots.
   Change them on the board, and the next GitHub event overwrites them. Other board
   labels are yours, and never sync out.
 

@@ -871,11 +871,21 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         if (rootId !== undefined) {
           const root = await messageOf(rootId)
           const createdHere = root?.origin?.message === `lifecycle:${meta.id}`
-          // An event that came after a newer one about the same thing leaves what that one wrote: the
-          // PR's own labels and title go by `updated`, a part's (a review's verdict) by its own time.
+          // Platforms send events out of order, so a write goes by when the platform says the thread was as the
+          // event tells it. An event says all the labels it carries as they are then (a GitHub webhook carries the
+          // whole PR: state, draft, labels, assignees, head), so one clock does for them: the root's `updated` is the
+          // newest such event's time, and an older event changes none of them, whichever it changed itself, since
+          // the newer one already said them. Three things go by clocks of their own, since the events that change
+          // them aren't the only ones that move `updated`: the title, in `updated.title`, which a rename or the
+          // event that made the root sets; a part with a time of its own (a review's verdict), in `updated.<name>`;
+          // and an event that carries only part of the thread (`partial`: a comment's issue has no draft or head),
+          // which applies unless it's older and moves no clock, so an older event with the rest still lands.
           const fresh = newer(event.updated, root?.labels.updated)
+          // The title goes by its own clock: an event that only says it in passing never renames the root.
+          const titleFresh = !event.partial && newer(event.updated, root?.labels['updated.title'])
           const partFresh = event.part ? partApplies(event.part, root?.labels ?? {}) : true
           const current = (key: string) => {
+            if (key === 'updated.title') return titleFresh
             if (!event.part) return fresh
             const { name, keys } = event.part
             // That a part was taken back is kept however late it came, so the part itself never lands after it.
@@ -885,7 +895,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           // A part taken back takes its ID with it.
           const unsets = event.part?.dismissed ? [...event.unset, `${event.part.name}.id`] : event.unset
           // What the event says only in passing goes where the root has nothing under its key.
-          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event) }
+          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event, createdHere) }
           const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.rootAuthor ?? event.author, raw }) : null
           const desired = labels(draft?.labels ?? filled)
           const owned = (key: string) => event.owns?.some((prefix) => key.startsWith(prefix)) ?? false
@@ -899,7 +909,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
           // a root another thread made, which this one joined, keeps its own.
-          if (event.retitled && fresh && root && !root.deleted && root.from === key && root.origin?.thread === event.thread) {
+          if (event.retitled && titleFresh && root && !root.deleted && root.from === key && root.origin?.thread === event.thread) {
             const text = clampText(overrides.text ?? rootDraft({ text: lifecycleText(event), labels: root.labels, author: event.author, raw }).text)
             if (root.text !== text)
               await screened(await call('syncImport', { op: 'edit', author: event.author, from: key, origin: { thread: root.origin.thread, message: root.origin.message }, text }))
@@ -908,7 +918,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           return { root: rootId, message: createdHere ? rootId : null }
         }
         if (!event.createRoot) return { root: null, message: null }
-        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels, ...clocksOf(event) }, author: event.rootAuthor ?? event.author, raw })
+        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels, ...clocksOf(event, true) }, author: event.rootAuthor ?? event.author, raw })
         const root = await post({
           author: event.rootAuthor ?? event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
           origin: { channel: event.channel, thread: event.thread, subthread: null, message: `lifecycle:${meta.id}`, context: null },
@@ -1542,16 +1552,19 @@ function partApplies(part: Part, labels: Record<string, string>): boolean {
 }
 
 /**
- * What a lifecycle event keeps on the root to judge later ones by: `updated`, its part's
- * `updated.<name>` and `<name>.id`, or for a part taken back, `<name>.dismissed`.
+ * What a lifecycle event keeps on the root to judge later ones by: `updated`; `updated.title` when it
+ * renames the root or makes it (`making`), which says its title too; its part's `updated.<name>` and
+ * `<name>.id`, or for a part taken back, `<name>.dismissed`. An event that carries only part of its
+ * thread keeps neither time.
  */
-function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>): Record<string, string> {
+function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>, making = false): Record<string, string> {
   const part = event.part
   const parts =
     part === undefined ? {}
     : part.dismissed ? (part.id === undefined ? {} : { [`${part.name}.dismissed`]: part.id })
     : { [`updated.${part.name}`]: part.updated, ...(part.id === undefined ? {} : { [`${part.name}.id`]: part.id }) }
-  return { ...(event.updated ? { updated: event.updated } : {}), ...parts }
+  const whole = event.updated && !event.partial ? event.updated : undefined
+  return { ...(whole ? { updated: whole } : {}), ...(whole && (event.retitled || making) ? { 'updated.title': whole } : {}), ...parts }
 }
 
 /** A lifecycle root's text: the title, its link, and what the PR or issue says. */
