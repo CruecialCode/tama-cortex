@@ -40,8 +40,8 @@ it("lands a delivery as a message from Vercel: a line to read, its commit, and i
   const { status, received } = await send(failed)
   expect(status).toBe(200)
   expect(received).toHaveLength(1)
-  const { event, dedupe, raw } = received[0]!
-  expect([dedupe, raw]).toEqual(['evt_1', failed])
+  const { event, raw } = received[0]!
+  expect(raw).toEqual(failed)
   expect(event).toMatchObject({
     kind: 'message',
     channel: 'deploys:prj_web',
@@ -345,6 +345,51 @@ it('lets what runs it verify a delivery itself, and say which channel it is in',
   const { received } = await send(deployment('deployment.error', 'evt_2'), { 'x-vercel-signature': 'unsigned', 'x-checked-by': 'host', 'x-board-sync': 'syn_1' })
   expect(received[0]!.event).toMatchObject({ channel: 'deploys:syn_1', thread: 'deploys:syn_1:deployment:prj_web:main' })
   expect(seen).toEqual(['no one', 'host'])
+})
+
+// What runs it for many syncs hands it one delivery once for each: the same body, in another channel.
+it('lands one delivery once in each channel it is sent for, with the delivery as Vercel sent it, and once in a channel it is sent for twice', async () => {
+  const routes: Record<string, string> = { syn_deploys: 'deploys', syn_incidents: 'incidents' }
+  const board = testBoard({
+    sync: {
+      'vercel-events': vercel({ secret, raw: true, channel: (request) => request.headers.get('x-board-sync')! }, async (sync) => {
+        if (sync.direction === 'in') await sync.import(routes[sync.channel])
+      }),
+    },
+  })
+  const token = await personToken()
+  const julian = caller(board.fetch, token)
+  const deliver = (delivery: unknown, sync: string) => {
+    const body = JSON.stringify(delivery)
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/vercel-events`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex'), 'x-board-sync': sync } }))
+  }
+  type Message = { id: string; text: string; attachments: { id: string; name: string }[] }
+  const read = async (channel: string) => ((await julian('GET', `/messages?channel=${channel}`)).body.messages as Message[]).sort((a, b) => Number(a.id) - Number(b.id))
+  const lines = async (channel: string) => (await read(channel)).map(({ text }) => text.split('\n')[0])
+
+  const failed = deployment('deployment.error', 'evt_1')
+  for (const sync of ['syn_deploys', 'syn_incidents', 'syn_deploys']) expect((await deliver(failed, sync)).status).toBe(200)
+  // The delivery after them lands last in its channel, so by then a second copy of the first would be there.
+  expect((await deliver(deployment('deployment.succeeded', 'evt_2'), 'syn_deploys')).status).toBe(200)
+  await vi.waitFor(async () => expect(await lines('deploys')).toContain('web: production deployment succeeded (main)'))
+  expect(await lines('deploys')).toEqual(['web: production deployment failed (main)', 'web: production deployment succeeded (main)'])
+  await vi.waitFor(async () => expect(await lines('incidents')).toEqual(['web: production deployment failed (main)']))
+  for (const channel of ['deploys', 'incidents']) {
+    const [message] = await read(channel)
+    expect(message!.attachments.map(({ name }) => name)).toEqual(['event.json'])
+    const file = await board.fetch(new Request(`${BOARD_URL}/attachments/${message!.attachments[0]!.id}`, { headers: { authorization: `Bearer ${token}` } }))
+    expect(await file.json()).toEqual(failed)
+  }
+})
+
+it('lands a delivery whose channel and ID are together longer than an ID a board keeps', async () => {
+  const board = testBoard({ sync: { 'vercel-events': vercel({ secret, channel: () => 'syn_'.padEnd(250, 'x') }, into('deploys')) } })
+  const julian = caller(board.fetch, await personToken())
+  const body = JSON.stringify(deployment('deployment.error', 'evt_'.padEnd(60, '1')))
+  const response = await board.fetch(new Request(`${BOARD_URL}/webhooks/vercel-events`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex') } }))
+  expect(response.status).toBe(200)
+  const lines = async () => ((await julian('GET', '/messages?channel=deploys')).body.messages as { text: string }[]).map(({ text }) => text.split('\n')[0])
+  await vi.waitFor(async () => expect(await lines()).toEqual(['web: production deployment failed (main)']))
 })
 
 it('lets what runs it say of each delivery whether its message carries it', async () => {

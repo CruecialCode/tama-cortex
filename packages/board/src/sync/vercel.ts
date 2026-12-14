@@ -1,5 +1,6 @@
 // `@vercel/board/sync-vercel`: Vercel's own events, as its webhooks send them, onto a board.
 import { z } from 'zod'
+import { sha256 } from '../client/ids.ts'
 import type { ExternalAuthor, ExternalFile } from '../contract/external.ts'
 import { envelope, eventSchema } from './events.ts'
 import type { SyncFn } from './fn.ts'
@@ -31,7 +32,8 @@ export type VercelOptions = {
   secret: string | ((request: Request) => boolean | Promise<boolean>)
   /**
    * The platform channel a delivery is in, which the sync function routes by. By default its
-   * project's ID, or `team` for an event with none.
+   * project's ID, or `team` for an event with none. A delivery lands once in a channel, however
+   * often it is sent, and one sent in two channels lands in both.
    */
   channel?: (request: Request, delivery: VercelWebhook) => string
   /**
@@ -323,6 +325,19 @@ const fileBody = (delivery: VercelWebhook) => new TextEncoder().encode(JSON.stri
 
 const author = (key: string): ExternalAuthor => ({ id: `${key}:user:vercel`, handle: 'vercel', name: 'Vercel', avatar: null, isBot: true })
 
+/** The longest ID a board's inbox keeps an event under. */
+const KEPT_MAX = 300
+
+/**
+ * What the inbox keeps a delivery under: its ID in its channel, so one sent again there is dropped,
+ * and one sent in another channel lands there too. A hash of the two when they are longer than an
+ * inbox keeps.
+ */
+async function keptAs(channel: string, id: string): Promise<string> {
+  const kept = `${channel}:${id}`
+  return kept.length <= KEPT_MAX ? kept : sha256(kept)
+}
+
 /** What a signature Vercel made looks like: an HMAC-SHA1, in hex. A request without one is refused before any of its body is read. */
 const SIGNATURE = /^[0-9a-f]{40}$/
 
@@ -401,7 +416,7 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
     const { raw } = this.config
     const whole = typeof raw === 'function' ? raw(request, delivery) : raw === true
     await emit({
-      dedupe: delivery.id,
+      dedupe: await keptAs(channel, delivery.id),
       raw: delivery,
       event: {
         kind: 'message',
