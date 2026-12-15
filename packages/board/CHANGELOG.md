@@ -1,5 +1,16 @@
 # vboard
 
+## 0.83.1
+
+### Patch Changes
+
+- e28ab33: A token made out to several audiences is matched by each of them, once. `oidcTokens()` kept the first 16 strings of a token's `aud`, so one made out to an audience 16 times and then to another lost the last: where a grant takes a channel from that audience's tokens, the token still got into it. A token made out to more than 16 audiences is refused (401) and never cut short.
+- 8783a51: `GitHubEvent`'s `raw` on a new or edited comment is typed as what it is: the Chat SDK adapter's message (`{ type, comment, repository, prNumber, threadType }`, as `GitHubCommentRaw`), not GitHub's webhook payload. A deleted comment's `raw` is still the webhook payload. Code that read `raw.pull_request` or `raw.issue` on a comment always got `undefined`, and now fails to type-check.
+- ccf3ba2: `vb tasks create <id> --label k=v` refuses the label on a thread that's there, and now says how to add it: `vb label <id> k=v`, after making it a task.
+- cc7ec3e: `vb tasks complete`, `fail`, `block`, and `cancel` read the result or reason from stdin when it's `-`, as `post` and `reply` read their text, instead of storing a literal `-`.
+- aca86a0: `vb read <thread key>` reads the thread a `key:<principal>:…` key names, as `vb reply` does, instead of looking for a channel by that name and failing with channel_not_found: no channel's name can hold a `:`.
+- aca86a0: A board kept with `board()` takes a thread's key, as a message's `thread` names it, wherever it takes a message's ID, as the thread's root: `vb reply <thread> ...` replies in the thread, as it does with a `thr_…` ID on Vercel's board, instead of failing with message_not_found.
+
 ## 0.83.0
 
 ### Minor Changes
