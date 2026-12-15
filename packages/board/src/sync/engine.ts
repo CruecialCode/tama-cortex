@@ -1022,10 +1022,23 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
               const under = (key: string) => key.startsWith(prefix)
               // One with no version kept (written before versions were, or dropped to fit) is the version the root was at.
               const versionOf = (key: string) => held.get(suffix(key)) ?? root.labels[versionKey]
+              // The versions the thread has moved on from, newest last, which only the oldest leave to fit.
+              const pastKey = `${book}.past`
+              const pastNow = root.labels[pastKey] ?? ''
+              let past = pastNow
               if (now) {
                 // The thread moves to `value`, whichever event says so: what was written for another version is gone.
-                if (set[versionKey] === value)
+                if (set[versionKey] === value) {
                   for (const key of Object.keys(root.labels)) if (under(key) && !(key in desired) && versionOf(key) !== value && !unset.includes(key)) unset.push(key)
+                  // And the version it was at is past (one it moves back to isn't).
+                  past = past.split(' ').filter((held) => held !== '' && held !== value).join(' ')
+                  const was = root.labels[versionKey]
+                  if (was !== undefined && was !== value) past = withId(past, was) ?? past
+                }
+              } else if (holdsId(pastNow, value)) {
+                // What a version the thread has moved on from wrote came late: it neither sets nor takes off anything.
+                for (const key of Object.keys(set)) if (under(key) && !(key in (overrides.labels ?? {}))) delete set[key]
+                unset = unset.filter((key) => !under(key) || overrides.unset?.includes(key))
               } else {
                 // What another version wrote is that one's to take off.
                 unset = unset.filter((key) => !under(key) || overrides.unset?.includes(key) || (held.get(suffix(key)) ?? value) === value)
@@ -1037,6 +1050,10 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
               }
               // It says only what the root has after this write.
               for (const key of [...held.keys()]) if (unset.includes(prefix + key) || !(prefix + key in set || prefix + key in root.labels)) held.delete(key)
+              if (past !== pastNow && LabelKey.safeParse(pastKey).success) {
+                if (past !== '') set[pastKey] = past
+                else unset.push(pastKey)
+              }
               const kept = versionsLabel(held)
               if (kept === (root.labels[book] ?? '')) continue
               if (kept !== '') set[book] = kept

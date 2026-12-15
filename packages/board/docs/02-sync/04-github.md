@@ -178,7 +178,10 @@ A PR's CI results are its commit's. Any event that moves `head`, a push or a
 newer event that says the PR is already there, unsets the results of other
 commits, so a push that comes late finds them gone. A result for the new
 commit that comes before either stays: the root keeps which commit each was
-for in `sync.ci.<repo ID>-<number>`.
+for in `sync.ci.<repo ID>-<number>`. A result for a commit the PR has moved
+on from lands nothing but its reply, so it never stays on the new commit: the
+root keeps those commits in `sync.ci.<repo ID>-<number>.past`, the newest that
+fit in 256 bytes.
 
 What [`githubEvents`](#events-only) lands mentions no one on the board: an `@`
 in a title, a comment, or a review gets an invisible word joiner after it, so

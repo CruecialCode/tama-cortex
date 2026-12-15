@@ -3644,6 +3644,10 @@ vb read issues --label tag.bug                     # issues labeled bug
   unsets none of another's, and the root keeps which commit each was for in
   `sync.ci.<repo ID>-<number>` (`<sha>=<workflow>,<workflow> …`, the oldest
   dropped to fit 256 bytes; one dropped counts as the commit `head` named).
+  The commits `head` moved on from are in `sync.ci.<repo ID>-<number>.past`,
+  the newest that fit in 256 bytes, and a `workflow_run` for one of them only
+  posts its reply: it sets and unsets nothing, so a late failure for the last
+  commit never stays on the new one.
 
 - **Label changes are ordinary `labels.changed` events,** attributed to the
   GitHub actor who caused them. The before/after filter rule means a PR leaving
