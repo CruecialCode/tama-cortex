@@ -84,7 +84,8 @@ const payloadOf = (delivery: VercelWebhook) => (delivery.payload ?? {}) as Paylo
 const projectOf = (payload: Payload): string | null => text(payload.project?.id)
 
 /**
- * Where a deployment goes, when its event says: `production` or `staging`, or with a target of
+ * The environment a deployment goes to, when its event says, which a delivery calls its `target`:
+ * `production` or `staging`, or with a target of
  * `null`, an environment of the team's own, by its ID, which is all the event has of it, and
  * otherwise `preview`. A promoted deployment's event has no target, and it is production's: that's
  * what promoting one does. Null for an event that doesn't say, as a check run's doesn't.
@@ -127,7 +128,7 @@ function listed(names: unknown): string | null {
 }
 
 /** What an event is about, beyond its type and its project: each is a label on its message. */
-type About = Partial<Record<'target' | 'branch' | 'domain' | 'flag' | 'segment', string | null>>
+type About = Partial<Record<'environment' | 'branch' | 'domain' | 'flag' | 'segment', string | null>>
 
 /**
  * What an event says, as a person reads it: its line, the link that opens what it is about, and
@@ -138,7 +139,7 @@ type Told = { line: string; more?: string | null; url?: string | null; subject?:
 type Tell = (payload: Payload, type: string) => Told | null
 
 /**
- * A deployment's event: `<project>: <target> deployment <what happened> (<branch>)`, its commit
+ * A deployment's event: `<project>: <environment> deployment <what happened> (<branch>)`, its commit
  * under it, in the deployment's own thread. A thread ends when its deployment does, so a branch
  * that lives for years never makes one that does too: a branch's deployments are found by its label.
  */
@@ -157,7 +158,7 @@ const deployment =
       // Its checks' events carry no link to the dashboard, and a deleted deployment has nowhere to open.
       url: text(payload.links?.deployment) ?? text(payload.deployment?.inspectorUrl) ?? (type.startsWith('deployment.checks.') && host ? `https://${host}` : null),
       subject: id ? `deployment:${id}` : null,
-      about: { target, branch },
+      about: { environment: target, branch },
     }
   }
 

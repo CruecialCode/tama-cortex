@@ -76,9 +76,9 @@ it('labels each message with what its event is about: its type, its project, and
     return event.kind === 'message' ? event.labels : null
   }
   const failed = deployment('deployment.error', 'evt_d', 'feat/nav')
-  expect(await labels(failed.type, failed.payload)).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'production', branch: 'feat/nav' })
+  expect(await labels(failed.type, failed.payload)).toEqual({ event: 'deployment.error', project: 'prj_web', environment: 'production', branch: 'feat/nav' })
   // One with no branch, as a deployment made from the CLI is, has none to say.
-  expect(await labels(failed.type, { ...failed.payload, target: null, deployment: { ...failed.payload.deployment, meta: {} } })).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'preview' })
+  expect(await labels(failed.type, { ...failed.payload, target: null, deployment: { ...failed.payload.deployment, meta: {} } })).toEqual({ event: 'deployment.error', project: 'prj_web', environment: 'preview' })
   expect(await labels('project.domain.verified', about('prj_web', { domain: { name: 'acme.com' } }))).toEqual({ event: 'project.domain.verified', project: 'prj_web', domain: 'acme.com' })
   // A domain is the team's, and a certificate is the first name's it covers.
   expect(await labels('domain.renewal.failed', about(null, { domain: { name: 'acme.com' } }))).toEqual({ event: 'domain.renewal.failed', domain: 'acme.com' })
@@ -91,9 +91,9 @@ it('labels each message with what its event is about: its type, its project, and
   expect(await labels('marketplace.invoice.paid', about(null, {}))).toEqual({ event: 'marketplace.invoice.paid' })
   // A board refuses a label of more than 256 bytes, or with a control character: the message lands without that one.
   const long = { ...failed.payload, deployment: { ...failed.payload.deployment, meta: { githubCommitRef: `feat/${'é'.repeat(126)}` } } }
-  expect(await labels(failed.type, long)).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'production' })
+  expect(await labels(failed.type, long)).toEqual({ event: 'deployment.error', project: 'prj_web', environment: 'production' })
   expect(await labels(failed.type, { ...long, deployment: { ...long.deployment, meta: { githubCommitRef: `feat/${'é'.repeat(125)}` } } })).toMatchObject({ branch: `feat/${'é'.repeat(125)}` })
-  expect(await labels(failed.type, { ...long, deployment: { ...long.deployment, meta: { githubCommitRef: 'feat/\u0007' } } })).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'production' })
+  expect(await labels(failed.type, { ...long, deployment: { ...long.deployment, meta: { githubCommitRef: 'feat/\u0007' } } })).toEqual({ event: 'deployment.error', project: 'prj_web', environment: 'production' })
 })
 
 it('threads any other event by the domain or project it names, or by its type with neither', async () => {
@@ -184,11 +184,11 @@ it("says an event by its type where it has no line for it, or its payload lacks 
   expect(await text('constructor', {})).toBe('constructor')
 })
 
-it("says a deployment's target as its event does, in its line and as its label: production for one promoted, the one its checks ran for, and an environment of the team's own by its ID", async () => {
+it("says a deployment's environment as its event does, in its line and as its label: production for one promoted, the one its checks ran for, and an environment of the team's own by its ID", async () => {
   const send = setup()
   const landed = async (delivery: object) => {
     const { event } = (await send(delivery)).received[0]!
-    return event.kind === 'message' ? [event.text.split('\n')[0], event.labels?.target] : null
+    return event.kind === 'message' ? [event.text.split('\n')[0], event.labels?.environment] : null
   }
   // A promoted deployment's payload has no `target`.
   const { target: _target, ...promoted } = deployment('deployment.promoted', 'evt_1').payload
@@ -248,13 +248,13 @@ it('lands on a board as messages from Vercel: the first about a deployment start
   expect([next!.re, other!.re]).toEqual([null, null])
   // A root and a reply each say what their own event is about.
   expect([started, failed, next, other].map((message) => message!.labels)).toEqual([
-    { event: 'deployment.created', project: 'prj_web', target: 'production', branch: 'main' },
-    { event: 'deployment.error', project: 'prj_web', target: 'production', branch: 'main' },
-    { event: 'deployment.created', project: 'prj_web', target: 'production', branch: 'main' },
-    { event: 'deployment.error', project: 'prj_web', target: 'preview', branch: 'fix/login' },
+    { event: 'deployment.created', project: 'prj_web', environment: 'production', branch: 'main' },
+    { event: 'deployment.error', project: 'prj_web', environment: 'production', branch: 'main' },
+    { event: 'deployment.created', project: 'prj_web', environment: 'production', branch: 'main' },
+    { event: 'deployment.error', project: 'prj_web', environment: 'preview', branch: 'fix/login' },
   ])
   // So a reader narrows to what failed in production, which is a reply here, and to a branch's deployments, which no thread holds together.
-  expect(await threads('event=deployment.error', 'target=production')).toEqual([['web: production deployment started (main)', 'web: production deployment failed (main)']])
+  expect(await threads('event=deployment.error', 'environment=production')).toEqual([['web: production deployment started (main)', 'web: production deployment failed (main)']])
   expect(await threads('branch=fix/login')).toEqual([['web: preview deployment failed (fix/login)', null]])
   expect(await threads('branch=main')).toHaveLength(2)
 })
@@ -264,7 +264,7 @@ it("hands a sync function each event's labels, so one keeps a preview's deployme
   const board = testBoard({
     sync: {
       'vercel-events': vercel({ secret }, async (sync) => {
-        if (sync.direction === 'in' && sync.event.labels?.target === 'preview') return
+        if (sync.direction === 'in' && sync.event.labels?.environment === 'preview') return
         await deploys(sync)
       }),
     },
@@ -278,7 +278,7 @@ it("hands a sync function each event's labels, so one keeps a preview's deployme
   const preview = deployment('deployment.error', 'evt_1', 'feat/nav')
   expect((await deliver({ ...preview, payload: { ...preview.payload, target: null } })).status).toBe(200)
   expect((await deliver(deployment('deployment.error', 'evt_2'))).status).toBe(200)
-  // A domain's event has no target, so it comes in. It lands last: by then the preview's would be there.
+  // A domain's event has no environment, so it comes in. It lands last: by then the preview's would be there.
   expect((await deliver({ id: 'evt_3', type: 'domain.renewal.failed', payload: about(null, { domain: { name: 'acme.com' } }) })).status).toBe(200)
   await vi.waitFor(async () => expect(await lines()).toContain("acme.com couldn't be renewed"))
   expect(await lines()).toEqual(['web: production deployment failed (main)', "acme.com couldn't be renewed"])

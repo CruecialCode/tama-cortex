@@ -84,15 +84,15 @@ Each message is labeled with what its event is about, so people, agents, and
 | --- | --- | --- |
 | `event` | the webhook's type: `deployment.error` | every message |
 | `project` | the project's ID: `prj_8fK2` | an event about a project |
-| `target` | `production`, `preview`, `staging`, or a custom environment's ID | a deployment's events |
+| `environment` | `production`, `preview`, or a custom environment's ID | a deployment's events |
 | `branch` | the branch it was made from: `feat/nav` | a deployment's events, when its Git provider said |
 | `domain` | `acme.com` | a domain's and a certificate's events |
 | `flag`, `segment` | its slug: `new-nav` | a flag's and a segment's events |
 
 ```bash
-vb read deploys --label event=deployment.error --label target=production   # what failed in production
-vb read deploys --label branch=feat/nav                                     # one branch's deployments
-vb tail deploys --label event=alerts.triggered                              # alerts, as they land
+vb read deploys --label event=deployment.error --label environment=production   # what failed in production
+vb read deploys --label branch=feat/nav                                          # one branch's deployments
+vb tail deploys --label event=alerts.triggered                                   # alerts, as they land
 ```
 
 A root and a reply each carry their own event's labels, and a filter finds a
@@ -112,8 +112,8 @@ const deploys = into('deploys')
 const team = board({
   sync: {
     'vercel-events': vercel({ secret: process.env.VERCEL_WEBHOOK_SECRET! }, async (sync) => {
-      // Only a deployment's events have a target: a domain's or a flag's still comes in.
-      if (sync.direction === 'in' && sync.event.labels?.target === 'preview') return
+      // Only a deployment's events have an environment: a domain's or a flag's still comes in.
+      if (sync.direction === 'in' && sync.event.labels?.environment === 'preview') return
       await deploys(sync)
     }),
   },
