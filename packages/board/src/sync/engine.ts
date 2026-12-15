@@ -951,6 +951,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         if (event.kind === 'deleted') await call('syncImport', { op: 'delete', author, from: key, origin })
         else if (event.kind === 'edited') {
           const stored = known === undefined ? await messageOf(id) : known
+          // A deleted message takes no edit: one that comes after its delete is late, whatever its time.
+          if (stored?.deleted) return { root: rootId ?? null, message: id }
           const text = clampText(withNotes(overrides.text ?? event.text, stored ? notesIn(stored.text) : []), (stored?.attachments.length ?? 0) > 0)
           const mentioned = event.mentioned?.length ? { mentioned: event.mentioned } : {}
           if (stored && !event.linksOnly && stored.text !== text) await screened(await call('syncImport', { op: 'edit', author, from: key, origin, text, source: from, ...mentioned }))

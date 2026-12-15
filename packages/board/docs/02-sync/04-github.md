@@ -161,7 +161,8 @@ which only a review with a verdict moves. A comment's reply keeps its own
 comes before its comment lands the comment, edited. A delete that comes first
 posts nothing: it adds the comment's ID to the root's `sync.deleted`, which
 keeps the newest that fit in 256 bytes, and the comment, or an edit of it, when
-it comes, lands nothing. Either one opens the PR's thread from
+it comes, lands nothing. An edit that comes after the comment's delete lands
+nothing either, whatever its time. Either one opens the PR's thread from
 what its webhook says of the PR when it comes before the PR's other events, as
 a new comment does. A comment's webhook carries the PR without its draft or
 its head, so what it says of the labels lands only when it isn't older than

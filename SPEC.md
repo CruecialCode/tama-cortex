@@ -3631,7 +3631,8 @@ vb read issues --label tag.bug                     # issues labeled bug
   that comes first posts nothing (Vercel's API refuses a message with no text,
   and a deleted one still shows): it adds the comment's ID to the root's
   `sync.deleted`, space-separated, the newest that fit in 256 bytes, so the
-  comment, or an edit of it, lands nothing when it comes. Either opens the PR's thread when it
+  comment, or an edit of it, lands nothing when it comes. An edit that comes
+  after the comment's delete lands nothing, whatever its time. Either opens the PR's thread when it
   comes before all of the PR's events, as a new comment does. With no root to
   hold the ID (a sync function that lands no lifecycle, on a platform with no
   root to fetch), or when its write fails, the delete does nothing and the

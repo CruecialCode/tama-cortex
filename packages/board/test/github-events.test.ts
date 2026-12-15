@@ -524,6 +524,20 @@ it.each(COMMENTS)('lands no %s whose delete came first when its edit comes after
   expect(await deliveredUpTo(read, 'Done.')).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['Done.', false, false]])
 })
 
+it.each(COMMENTS)('lands nothing from a late edit of a %s already deleted, and the thread goes on', async (name) => {
+  const { forward, landed, read } = await setup()
+  await forward('pull_request', opened)
+  await landed(1)
+  // Written at :01, edited at :02, deleted at :03, and the edit came last.
+  await forward(name, commentOn(name, 'created', 501, 'Can we split this?', at(1)))
+  await landed(2)
+  await forward(name, commentOn(name, 'deleted', 501, 'Can we split this in two?', at(3)))
+  await vi.waitFor(async () => expect((await read()).some(({ deleted }) => deleted)).toBe(true))
+  await forward(name, commentOn(name, 'edited', 501, 'Can we split this in two?', at(2)))
+  await forward(name, commentOn(name, 'created', 502, 'Done.', at(4)))
+  expect(await deliveredUpTo(read, 'Done.')).toEqual([[`PR #7: Cache the session\n${URL7}`, true, false], ['', false, true], ['Done.', false, false]])
+})
+
 it("lands a comment's early edit as the comment would when its sync function lands no PR's root", async () => {
   // A sync function that lands comments alone: a comment with no root is a root itself.
   const { forward, landed, read } = await setup(async (sync) => {
