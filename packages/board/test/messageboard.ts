@@ -102,7 +102,7 @@ type Task = {
   /** The actor its owner made it as: itself, or one of its profiles, which is held to the tasks it made. */
   by: string
   for: string | null
-  /** Who assigned it to `for`, and who set `needs`, as the API answers an actor: null for a task that's for anyone, or waits for nothing. */
+  /** Who set `for` to what it is, null included, and who set `needs`, as the API answers an actor: null where nothing says who set `for`, and for a task that waits for nothing. */
   assignedBy: Actor | null
   needs: string[]
   needsBy: Actor | null
@@ -1514,7 +1514,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   function makeTask(thread: Thread, actor: Actor, checked: ReturnType<typeof checkedTask>, operationId: unknown) {
     // One that needs others waits as it's made, always: when they have all completed already, its `task.ready` follows
     // in the same write, before its claim. One that needs none is ready as it's made, with no `task.ready`.
-    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, assignedBy: checked.for === null ? null : keptActor(actor), needs: checked.needs, needsBy: checked.needs.length > 0 ? keptActor(actor) : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
+    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, assignedBy: keptActor(actor), needs: checked.needs, needsBy: checked.needs.length > 0 ? keptActor(actor) : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
     taskEvent(thread, 'task.made', actor, undefined, operationId)
     if (checked.for !== null) taskArrived(thread, 'assigned', actor.id)
     ready(thread, actor, operationId, { own: true })
@@ -1987,7 +1987,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         lapse()
         if (task.for !== to) {
           task.for = to
-          task.assignedBy = to === null ? null : keptActor(actor)
+          task.assignedBy = keptActor(actor)
           taskEvent(thread, 'task.assigned', actor, from, op)
           if (to !== null) taskArrived(thread, 'assigned', actor.id)
         }

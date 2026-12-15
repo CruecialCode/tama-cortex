@@ -2182,7 +2182,7 @@ const CHECKS: Check[] = [
   },
   {
     group: 'tasks',
-    name: 'says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing',
+    name: 'says on a task who set who it is for, for anyone included, and who set what it waits for, whoever did last, and no one once it waits for nothing',
     run: async (ctx) => {
       /** Whether a task names `me` as who did it: by the actor, and by its principal, which says whose word it was. */
       const by = (who: { actor: string; principal: string } | null | undefined, me: { actor: string; principal: string }, what: string) => {
@@ -2197,9 +2197,9 @@ const CHECKS: Check[] = [
         return root
       }
       try {
-        // For anyone, waiting for nothing: no one assigned it, and no one had it wait.
+        // For anyone, waiting for nothing: its maker made it for anyone, and no one had it wait.
         const needed = await mine('conformance: a task others wait for')
-        same(needed.task?.assignedBy, null, 'who assigned a task made for anyone')
+        by(needed.task?.assignedBy, ctx.me, 'who made a task for anyone')
         same(needed.task?.needsBy, null, 'who set what a task made with no needs waits for')
         // Made waiting: its maker had it wait.
         const waits = await mine('conformance: a task made waiting', { needs: [needed.id] })
@@ -2238,8 +2238,11 @@ const CHECKS: Check[] = [
         const changed = (await ctx.board.tasks.needs(own.id, [waits.id])).task
         by(changed?.needsBy, ctx.me, "who set what a profile's task waits for, once its principal did")
         by(changed?.assignedBy, assignee, "who assigned a profile's task, after its principal changed what it waits for")
-        // Back in the pool no one assigned it, and assigned again, whoever did that did.
-        same((await ctx.board.tasks.assign(own.id, null)).task?.assignedBy, null, 'who assigned a task, back in the pool')
+        // Back in the pool it says who put it back, not who had assigned it, and assigned again, whoever did that.
+        by((await ctx.board.tasks.assign(own.id, null)).task?.assignedBy, ctx.me, "who put a profile's task back in the pool, once its principal did")
+        const pooled = (await fixer.thread(own.id)).message.task
+        same(pooled?.for, null, 'who a task back in the pool is for, read as its thread')
+        by(pooled?.assignedBy, ctx.me, "who put a profile's task back in the pool, read as its thread by the profile")
         by((await ctx.board.tasks.assign(own.id, assignee.actor)).task?.assignedBy, ctx.me, "who assigned a profile's task, once its principal did")
         const read = (await fixer.thread(own.id)).message.task
         by(read?.assignedBy, ctx.me, "who assigned a profile's task, read as its thread by the profile")

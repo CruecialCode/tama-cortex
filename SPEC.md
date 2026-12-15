@@ -4263,7 +4263,7 @@ task: {
   owner: PrincipalId
   by: ActorId                                                                // the actor its owner made it a task as: who changes it as its owner
   for: ActorId | null                                                        // the profile it's assigned to
-  assignedBy: Author | null                                                  // who set `for` to what it is now
+  assignedBy: Author | null                                                  // who set `for` to what it is now, null included
   needs: MessageId[]
   needsBy: Author | null                                                     // who set `needs` to what they are now
   epoch: number
@@ -4309,12 +4309,16 @@ Task changes are board facts, in the board log:
 - **A write a task has moved on from changes nothing in the fold:** an older
   epoch, a finished task, a second `task.created`. The writes refuse first;
   the fold is what holds for whoever folds the log themselves.
-- **A task says who assigned it and who had it wait.** `assignedBy` is the
-  `by` of the event that set `for` to what it is now, `task.created` or the
-  last `task.assigned`, and `needsBy` the `by` of the one that set `needs`,
-  `task.created` or the last `task.needs_changed`: an actor, its principal,
-  and its profile, as a message's `by`. `assignedBy` is null while the task
-  is for anyone, and `needsBy` while it waits for nothing. A write that
+- **A task says who set who it's for and who had it wait.** `assignedBy` is
+  the `by` of the event that set `for` to what it is now, `task.created` or
+  the last `task.assigned`, and `needsBy` the `by` of the one that set
+  `needs`, `task.created` or the last `task.needs_changed`: an actor, its
+  principal, and its profile, as a message's `by`. A `for` of null is set
+  like any other: a task made for anyone says its maker, and one put back
+  in the pool says who put it back, so a pick someone took off doesn't read
+  as a task its owner left open. `for` says whether it's assigned, and
+  `assignedBy` whose word that is. `needsBy` is null while it waits for
+  nothing. A write that
   leaves the value as it was (the same assignee, the same needs in any
   order) writes no event, so it leaves who set it.
 - **Each is kept with the version of the task's root, and shown only at
@@ -4324,7 +4328,9 @@ Task changes are board facts, in the board log:
   the root and leaves them behind: the root's version moves on, so the view
   names no one, whatever the task is for or waits for by then, the value it
   had before included. A task from before this says null for both, and
-  nothing is migrated.
+  nothing is migrated: so does one made for anyone, or put back in the
+  pool, before the board kept who did. Null in `assignedBy` only ever
+  means nothing says who.
 
 - **They reach `/events` and watchers like any board event,** with the same
   filters: one is delivered if its root matched before or after it, so `vb
@@ -4440,10 +4446,11 @@ board that keeps none.
   (`task_assigned`), even after its lease runs out.
 - A task for a profile under another is claimed as it, which holds it as
   itself, or as the profile above it, and never as the run itself.
-- A task says who assigned it and who set what it waits for: its maker for
-  what it was made with, then whoever changed it last, a profile or its
-  principal, and no one once it's for anyone or waits for nothing. Turning
-  ready leaves who set what it waited for.
+- A task says who set who it's for and who set what it waits for: its
+  maker for what it was made with, for anyone included, then whoever
+  changed it last, a profile or its principal, whoever put it back in the
+  pool included, and no one once it waits for nothing. Turning ready leaves
+  who set what it waited for.
 - Anyone but the owner editing a task's root blocks it (kind `edited`), and
   the claimant's next write is `claim_lost`.
 - A client write under `board.` (a label write, or a post's labels) is
@@ -4640,7 +4647,8 @@ that holds:
   the next task can start is news to them like to anyone.
 - **Whose word it was is on the task.** An item carries its root, so its
   task's `assignedBy` and `needsBy` ([The task view](#the-task-view)) say who
-  assigned it and who set what it waited for. An agent that starts work only
+  set who it's for and who set what it waited for, one that's back in the
+  pool included: it says who put it there. An agent that starts work only
   at its person's word reads the principal there, with no feed to follow.
 - **A task's news is read with its item.** Reading the thread's root, or a
   message written after the news, clears `unreadTask`, and so does the

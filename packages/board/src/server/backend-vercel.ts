@@ -4106,7 +4106,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     owner: principalId(caller),
     by: caller.id,
     for: input.for ?? null,
-    assignedBy: input.for ? caller : null,
+    assignedBy: caller,
     needs: input.needs?.length ? needsOf(input.needs) : [],
     needsBy: input.needs?.length ? caller : null,
     epoch: 0,
@@ -5196,7 +5196,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
             const asked = input.tasks[at]!
             const needs = [...waits[at]!.threads, ...waits[at]!.keys.map((key) => threads[places.get(key)!]!)]
             const caller = await callerOf(who)
-            const stood: ApiTask = { state: needs.length ? 'waiting' : 'ready', owner: principalId(caller), by: caller.id, for: asked.for ?? null, assignedBy: asked.for ? caller : null, needs, needsBy: needs.length ? caller : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
+            const stood: ApiTask = { state: needs.length ? 'waiting' : 'ready', owner: principalId(caller), by: caller.id, for: asked.for ?? null, assignedBy: caller, needs, needsBy: needs.length ? caller : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
             const first = { id: idAt(task.id, 1), threadId: task.id, sequence: 1 }
             return view(who, { ...(await sent(who, first, { text: asked.text, labels: { ...asked.labels, [TASK_LABEL]: stood.state }, attachments: asked.attachments, noSync: asked.noSync })), task: stood }, input.channel)
           }),

@@ -1092,8 +1092,8 @@ export type SchemaView = {
  */
 export type TaskView = Omit<Task, 'needs' | 'claim' | 'assigner' | 'needsSetter'> & {
   /**
-   * Who assigned it to `for`: whoever made it for that actor, or assigned it to them since. Null when it's for anyone,
-   * and for a task assigned before boards kept who did.
+   * Who set `for` to what it is now, null included: whoever made it, for an actor or for anyone, or assigned it or put
+   * it back in the pool since. Null only where nothing says who: `for` was set before boards kept who did.
    */
   assignedBy: Author | null
   /** The tasks it waits for, by their IDs. */

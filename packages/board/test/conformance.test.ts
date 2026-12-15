@@ -100,7 +100,7 @@ const PATHS = [
 /** The search check of a profile under another, which a board's own handle skips as it does the others of one. */
 const SEARCH_UNDER = 'finds threads by text by an actor alone, and with a trailing / by the profiles under it too'
 const TASK_UNDER = 'takes a task for a profile under another, which claims it as itself, as the profile above it may'
-const TASK_WHO = 'says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing'
+const TASK_WHO = 'says on a task who set who it is for, for anyone included, and who set what it waits for, whoever did last, and no one once it waits for nothing'
 const TASKS_FOR_UNDER = 'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too'
 /** The inbox checks, which a board's own code skips too: what a run posts is kept on the board, and reaches only a profile's inbox. */
 /** The inbox checks a board's own handle skips: its profiles are principals of their own, and it sends no headers. */
@@ -309,6 +309,46 @@ describe('the conformance kit', () => {
       ['changes what a task needs only while no one holds it and it has not finished', 'changing what a claimed task needs: expected 409 task_claimed, and it succeeded'],
       // What it waits for didn't change, so nobody set it.
       [TASK_WHO, 'who set what a task waits for, once its maker did, by actor: expected "vercel:user:u_julian", got undefined'],
+    ])
+  }, 60_000)
+
+  it('fails a board that names no one for a task that is for anyone: one made so, and one put back in the pool', async () => {
+    const who = (report: Awaited<ReturnType<typeof conformance>>) => report.checks.filter((check) => check.name === TASK_WHO).map((check) => [check.status, check.detail])
+    type Root = { id: string; task: { for: string | null; assignedBy: unknown } }
+    const isRoot = (value: Record<string, unknown>): value is Root => typeof value.id === 'string' && typeof value.task === 'object' && value.task !== null
+    /** A board in front of `fetch` that answers no one for who set who a task is for, where `silent` says so of its root. */
+    const quiet = (fetch: Fetch, silent: (root: Root) => boolean): Fetch => async (request) => {
+      const response = await fetch(request)
+      if (!response.headers.get('content-type')?.includes('application/json')) return response
+      const hush = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(hush)
+        if (value === null || typeof value !== 'object') return value
+        const copy: Record<string, unknown> = Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, hush(inner)]))
+        if (isRoot(copy) && silent(copy)) copy.task.assignedBy = null
+        return copy
+      }
+      const headers = new Headers(response.headers)
+      headers.delete('content-length')
+      return new Response(JSON.stringify(hush(await response.json())), { status: response.status, headers })
+    }
+    // A board from before tasks said who made them for anyone: no one, while a task is for anyone.
+    const before = testBoard({ scheduler: fakeQueue().scheduler })
+    expect(who(await conformance(await clientOf(quiet(before.fetch, (root) => root.task.for === null))))).toEqual([['failed', 'who made a task for anyone, by actor: expected "vercel:user:u_julian", got undefined']])
+
+    // One that says who made a task for anyone, and no one once someone puts a task back: a pick taken off reads as none.
+    const forgetful = testBoard({ scheduler: fakeQueue().scheduler })
+    const back = new Set<string>()
+    const noting: Fetch = async (request) => {
+      const assigning = request.method === 'POST' ? /\/tasks\/([^/]+)\/assign$/.exec(new URL(request.url).pathname) : null
+      if (assigning) {
+        const { for: to } = (await request.clone().json()) as { for: string | null }
+        if (to === null) back.add(assigning[1]!)
+        else back.delete(assigning[1]!)
+      }
+      return forgetful.fetch(request)
+    }
+    expect(who(await conformance(await clientOf(quiet(noting, (root) => back.has(root.id) && root.task.for === null))))).toEqual([
+      ['failed', 'who put a profile\'s task back in the pool, once its principal did, by actor: expected "vercel:user:u_julian", got undefined'],
     ])
   }, 60_000)
 
