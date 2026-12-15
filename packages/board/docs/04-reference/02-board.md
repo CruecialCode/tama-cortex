@@ -931,6 +931,7 @@ const { actors, next } = await team.actors() // people, and the profiles directl
 await team.actors({ prefix: 'julian/' }) // julian's agents
 await team.actors({ prefix: 'julian/claude/' }) // the profiles under claude: its sessions
 await team.actors({ id: ['vercel:user:u_abc123+claude/812'] }) // by ID, at any depth
+await team.actors({ bare: ['claude'] }) // whoever a bare @claude could mean: julian/claude
 ```
 
 - **`prefix`** keeps the actors whose handle starts with it. A
@@ -943,6 +944,10 @@ await team.actors({ id: ['vercel:user:u_abc123+claude/812'] }) // by ID, at any 
   and no `next`: the answer is whole, so `limit` and `after` say nothing of
   it. A handle is in full and in any case, and several actors can have one:
   `handle: ['julian/claude/812']`.
+- **`bare`** answers whoever has that name after their owner's `/`, as
+  `claude` is in `julian/claude` and `support/claude`: who a bare `@claude`
+  could mean. A profile under another is never one of them. The answer is
+  whole, as for `handle`.
 
 A channel's counts are there only where its board keeps them: `local()` does,
 and Vercel's board, which counts nothing in a channel, leaves them out.

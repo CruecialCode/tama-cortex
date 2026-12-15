@@ -8,7 +8,7 @@ import { actorAbove, importedHandle, isOrUnder, nameOrUnder, profileShownName, u
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
-import { mentionedActors } from '../src/contract/mentions.ts'
+import { mentionedActors, nameUnderOwner } from '../src/contract/mentions.ts'
 import { checkValue } from '../src/contract/data-values.ts'
 import { matchesText } from '../src/server/text-fold.ts'
 import { mentionsIn } from '../src/contract/mentions.ts'
@@ -3140,7 +3140,33 @@ function fakeBoard(shared: Shared, boardId: string) {
       const ids = url.searchParams.getAll('id')
       const under = url.searchParams.get('under')
       const [prefix, limit] = [url.searchParams.get('prefix'), url.searchParams.get('limit')]
-      if (under === null && (prefix !== null || limit !== null)) throw new Refused(400, 'invalid_request', '`prefix` and `limit` go with `under`.')
+      const [handles, bare] = [url.searchParams.getAll('handle'), url.searchParams.getAll('bare')]
+      const named = handles.length > 0 || bare.length > 0
+      if (ids.length > 0 && (prefix !== null || named)) throw new Refused(400, 'invalid_request', 'Pass either `id` or what a handle is or starts with, not both.')
+      if (named && (under !== null || prefix !== null)) throw new Refused(400, 'invalid_request', '`handle` and `bare` take no `under` and no `prefix`.')
+      if (limit !== null && under === null && prefix === null && !named) throw new Refused(400, 'invalid_request', '`limit` goes with `under`, `prefix`, `handle`, or `bare`.')
+      if (under === null && (prefix !== null || named)) {
+        // By handle, from the list, which holds no profile under another: the ones whose handle starts with a prefix,
+        // or the ones with the handles asked for in full and then whoever has a bare name after their owner's `/`.
+        const size = Number(limit ?? 50)
+        if (!Number.isInteger(size) || size < 1 || size > 100) throw new Refused(400, 'invalid_request', 'A page holds 1 to 100 actors.')
+        if (handles.length > 100 || bare.length > 100 || (prefix?.length ?? 0) > 300) throw new Refused(400, 'invalid_request')
+        const lower = (view: ActorView) => view.handle.toLowerCase()
+        const [starts, full, names] = [prefix?.toLowerCase(), new Set(handles.map((handle) => handle.toLowerCase())), new Set(bare.map((name) => name.toLowerCase()))]
+        const place = (view: ActorView) => `${starts !== undefined || full.has(lower(view)) ? 0 : 1}${lower(view)}\0${view.id}`
+        const listed = [...actors.values()]
+          .filter((view) => actorAbove(view.id) === null && (starts !== undefined ? lower(view).startsWith(starts) : full.has(lower(view)) || names.has(nameUnderOwner(lower(view)) ?? '')))
+          .sort((a, b) => (place(a) < place(b) ? -1 : 1))
+        // A cursor reads on only with what it was answered for.
+        const scope = `handles#${JSON.stringify([starts ?? null, [...full], [...names]])}#`
+        const cursor = url.searchParams.get('cursor')
+        const after = cursor === null ? null : Buffer.from(cursor, 'base64url').toString()
+        if (after !== null && !after.startsWith(scope)) throw new Refused(400, 'invalid_cursor', 'Cursor belongs to another query.')
+        const from = after === null ? 0 : listed.findIndex((view) => place(view) > after.slice(scope.length))
+        const rest = from === -1 ? [] : listed.slice(from)
+        const shown = rest.slice(0, size)
+        return { actors: shown, cursor: rest.length > size ? Buffer.from(`${scope}${place(shown.at(-1)!)}`).toString('base64url') : null }
+      }
       if (under !== null) {
         // The profiles directly under an actor that writes as a profile, by name: a principal's own are in the list, and a platform user has none.
         if (ids.length > 0) throw new Refused(400, 'invalid_request', 'Pass either `id` or `under`, not both.')

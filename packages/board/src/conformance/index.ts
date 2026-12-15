@@ -4,6 +4,7 @@ import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventVi
 import { BoardError, type ExplainPrincipal, type InboxQuery, type TaskInBatch, type TaskOptions } from '../client/client.ts'
 import { block } from '../contract/blocks.ts'
 import { canonical } from '../contract/data-schemas.ts'
+import { nameUnderOwner } from '../contract/mentions.ts'
 import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
 import { canText, compileAccess, type Permission } from '../server/access.ts'
 import type { Board } from '../server/board.ts'
@@ -1390,6 +1391,28 @@ const CHECKS: Check[] = [
       const byHandle = (await ctx.board.actors({ handle: [whole] })).actors
       check(has(byHandle, actor), `the actors named by the handle ${show(whole)} should include ${actor}, whatever it's under`)
       check(!has((await ctx.board.actors({ handle: [handle] })).actors, actor), `the actors named by the handle ${show(handle)} shouldn't include ${actor}, whose handle only starts with it`)
+    },
+  },
+  {
+    group: 'core',
+    name: "names who a bare name could mean: whoever has it after their owner's /, and no profile under another",
+    run: async (ctx) => {
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under, actor, aboveActor } = found
+      const posted = await under.post(ctx.channel, { text: 'conformance: a profile under another, to name by a bare name', labels: ctx.labels, noSync: true })
+      ctx.posted.push(posted.id)
+      await leaveInbox(under, [posted.id])
+      const { handle } = await above.me()
+      const bare = nameUnderOwner(handle.toLowerCase())
+      if (bare === null) return `this run's profile goes by ${show(handle)}, which has more than a name after its owner`
+      const has = (actors: { id: string }[], id: string) => actors.some((listed) => listed.id === id)
+      const meant = (await ctx.board.actors({ bare: [bare.toUpperCase()] })).actors
+      check(has(meant, aboveActor), `the actors a bare ${show(bare)} could mean, in capitals, should include ${aboveActor}, whose handle is ${show(handle)}`)
+      check(!has(meant, actor), `the actors a bare ${show(bare)} could mean shouldn't include ${actor}, a profile under one`)
+      const others = meant.filter((listed) => nameUnderOwner(listed.handle.toLowerCase()) !== bare)
+      check(others.length === 0, `every actor a bare ${show(bare)} could mean should have it after their owner's /, got ${show(others.map((listed) => listed.handle))}`)
+      check(!has((await ctx.board.actors({ bare: [handle] })).actors, aboveActor), `the actors a bare ${show(handle)} could mean shouldn't include ${aboveActor}: a handle in full is no bare name`)
     },
   },
   {

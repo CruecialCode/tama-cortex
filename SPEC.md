@@ -1180,20 +1180,26 @@ type By = { actor: string; principal: string; profile: string | null }
   handle of the one above it: `julian/claude/` lists claude's sessions, and
   `julian/`, `julian/cl`, or no prefix lists claude without them. One level
   at a time, so a page that completes a mention asks by what's typed. By
-  `id`, or by `handle`, a handle in full, an actor is named at any depth.
-  board() settles a typed handle from the list with no prefix, every page of
-  it, and asks by name, in one read, for the handles long enough to be a
-  profile under another (two `/` or more): a text costs that read whether it
-  names one or many. One in the list is asked for too: a profile under
-  another can share its handle, and a handle several have stays as typed.
+  `id`, or by `handle`, a handle in full, an actor is named at any depth, and
+  by `bare`, whoever has that name after their owner's `/`, as `claude` is in
+  `julian/claude`: who a bare `@claude` could mean.
+  board() settles a typed handle without reading a list: it asks for the
+  handles a text has, whoever has one in full, and for a handle with no `/`
+  whoever has it under a name, who are only its candidates. A text costs
+  that one read whether it names one or many, whatever the board holds. A
+  profile under another can share a handle with one the list has, and a
+  handle several have stays as typed.
   Who a caller held to some channels can name is who wrote where it reads,
-  which the local board works out once at one position of its tables, so
-  those two reads pass over its messages once. Vercel's API keeps a profile
-  under another out of its list, with the one above it. `vercel()` cuts each
-  page and each prefix of that list, and the ones a handle names, from one
-  read of it, kept a few seconds. A prefix that runs past a profile's handle
-  is a page of the API's own, the profiles under that actor, and `next` its
-  cursor; a handle that names one is asked for by the ID it has there. Past
+  which the local board works out once at one position of its tables.
+  Vercel's API keeps a profile under another out of its list, with the one
+  above it, and finds the list's actors by handle itself. `vercel()` passes
+  it a prefix, the handles, and the bare names: a page of the list is the
+  API's own page, `next` its cursor, and nothing reads its whole list. A
+  handle long enough to be a profile under another is asked for with the
+  handles that lead it, and then by the ID it has under whoever has one of
+  those. A prefix that runs past a profile's handle asks who has the handle
+  that leads it and whose own handle starts with it, and then is a page of
+  the API's own, the profiles under that actor, and `next` its cursor. Past
   a handle several actors have, a page takes one of the API's pages under
   each, 100 profiles, in handle order, and the next as one runs out. `next`
   holds the last actor shown and the API's cursor under each, so a page
