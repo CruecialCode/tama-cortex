@@ -4775,6 +4775,32 @@ describe('vercel()', () => {
     expect([message!.by.actor, message!.from, message!.author?.platform]).toEqual(['vercel:project:prj_pong:production+slack-eu:user:U_ADA', 'pong/slack-eu', 'slack'])
   })
 
+  it("shows what a platform user wrote with the platform its sync key had then, after the key is registered with another", async () => {
+    const api = fakeMessageboard()
+    const pong = handleOn(api, 'project:prj_pong:production')
+    const ada = { id: 'support:user:U_ADA', handle: 'ada', name: 'Ada', avatar: null, isBot: false }
+    const origin = (message: string) => ({ thread: `support:C1:${message}`, subthread: null, message, context: null })
+    await pong.register({ url: null, watch: {}, sync: [{ key: 'support', platform: 'slack' }] })
+    await pong.syncImport({ op: 'post', author: ada, from: 'support', channel: 'general', text: 'from slack', origin: origin('1') })
+    const julian = handleOn(api)
+    const { cursor: beginning } = await julian.channel('nowhere').messages()
+    // The key goes to another platform, and the same user writes through it again: their record is now that platform's.
+    await pong.register({ url: null, watch: {}, sync: [{ key: 'support', platform: 'plain' }] })
+    await pong.syncImport({ op: 'post', author: ada, from: 'support', channel: 'general', text: 'from plain', origin: origin('2') })
+    expect((await julian.actors()).actors.find((actor) => actor.id.endsWith('+support:user:U_ADA'))).toMatchObject({ platform: 'plain' })
+    const { messages } = await julian.channel('general').messages()
+    expect(messages.map((message) => [message.text, message.author?.platform])).toEqual([
+      ['from slack', 'slack'],
+      ['from plain', 'plain'],
+    ])
+    // The feed says so of each write's actor too.
+    const { events } = await julian.poll({ channel: 'general', after: beginning })
+    expect(events.filter((event) => event.type === 'message.posted').map((event) => [event.message?.text, event.message?.author?.platform, event.actor?.platform])).toEqual([
+      ['from slack', 'slack', 'slack'],
+      ['from plain', 'plain', 'plain'],
+    ])
+  })
+
   it("shows a caller held to some channels an author the API doesn't name it by their ID: no handle made up from it, and no name a wider caller read", async () => {
     const api = fakeMessageboard({ namesNarrowed: false })
     const pong = handleOn(api, 'project:prj_pong:production')

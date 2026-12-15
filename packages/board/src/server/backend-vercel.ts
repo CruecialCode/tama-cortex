@@ -829,7 +829,8 @@ function actorView(actor: ApiActor, view?: ApiActorView, project?: string): Acto
     // One the API doesn't name goes by its ID, which `@[…]` takes: a handle made up from the ID reads like one a
     // sync resolves, and no sync has it.
     const handle = view ? importedHandleOf(view.handle, principal, view, userId, project) : actor.id
-    return { id: actor.id, kind: 'external', handle, name: profile.name, avatar: null, via: viaFor(principal, view, project), platform: view?.platform ?? platform ?? key, ...(view?.person ? { person: view.person } : {}), verified: true }
+    // The platform is the one the write itself came from, where the API kept it: `view`'s is their key's at their last import.
+    return { id: actor.id, kind: 'external', handle, name: profile.name, avatar: null, via: viaFor(principal, view, project), platform: platform ?? view?.platform ?? key, ...(view?.person ? { person: view.person } : {}), verified: true }
   }
   // A profile under another shows by its first part, as the one above it does.
   if (profile) return { id: actor.id, kind: 'agent', handle: profile.name, name: profileShownName(profile.name), avatar: profile.avatar ?? null, via: viaFor(principal, view, project), verified: true }
@@ -1775,7 +1776,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
    * An actor as board shows them: a person by their Vercel username and name, and an agent acting
    * for a person by its profile under them, as the API names them; anyone else (a project, an app,
    * an agent of one), or someone the API doesn't have, by their principal. The API is asked for
-   * them by ID, or on an older API for its whole list.
+   * them by ID, or on an older API for its whole list. A platform user's `platform` is `actor`'s own,
+   * which is what they wrote's: the one its sync key had when it came in.
    */
   async function nameOf(who: Who, actor: ApiActor): Promise<ActorView & { id: string }> {
     const own = namesById ? await byId(who, actor.id) : null
@@ -1785,7 +1787,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     // board names a project, an app, and an agent under one its own way, from what the API says of them.
     if (!found || !(kind === 'person' || kind === 'external' || (kind === 'agent' && actor.principal.type === 'user'))) return actorView(actor, found, project)
     const via = actor.profile && actor.principal.type !== 'external' ? { via: viaFor(actor.principal, found, project) } : {}
-    const platform = found.platform ?? actor.profile?.platform?.platform
+    // A platform user's write keeps the platform its sync key had then, and their record the one it has had since their
+    // last import: what they wrote goes by its own, so a key registered with another platform renames nothing it brought in.
+    const platform = actor.profile?.platform?.platform ?? found.platform
     const user = actor.profile?.platform
     const handle = user && actor.principal.type !== 'external' ? importedHandleOf(found.handle, actor.principal, found, user.userId, project) : found.handle
     return { id: actor.id, kind, handle, name: found.name ?? found.handle, avatar: found.avatar ?? null, ...via, ...(platform ? { platform } : {}), ...(kind === 'external' && found.person ? { person: found.person } : {}), verified: true }
