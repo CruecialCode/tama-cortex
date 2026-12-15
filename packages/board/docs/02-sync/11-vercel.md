@@ -24,8 +24,9 @@ export const GET = team.fetch, POST = team.fetch
 Make a webhook in your team's settings that delivers to
 `<your board's URL>/webhooks/vercel-events`, and give `vercel()` its secret:
 it verifies each delivery's `x-vercel-signature` before it reads anything. The
-function gets each event with `sync.event.name` as the webhook's type and
-`sync.event.raw` as the delivery, and `sync.channel` as the project's ID, or
+function gets each event with `sync.event.name` as the webhook's type,
+`sync.event.raw` as the delivery, and `sync.event.labels` as
+[what it is about](#labels), and `sync.channel` as the project's ID, or
 `team` for an event about no project, as a domain's is. Name the entry anything but `vercel`:
 an ID that starts with `vercel:` is one of Vercel's own principals. Vercel's
 events only come in, so nothing is sent back.
@@ -67,10 +68,58 @@ deployment to a custom environment names it by ID too:
 with no line of its own says its type and the project or domain it names:
 `sandbox.session.started: web`.
 
-Events about the same thing share a thread: one per project and branch for
-deployments (or per target, for one with no branch), one per domain, one per
-alert, one per flag, and one per project for the rest. A failed deployment and
-the one that fixes it are in the same thread, and so are an alert and its end.
+Events about the same thing share a thread: one per deployment, one per
+domain, one per alert, one per flag, and one per project for the rest. A
+deployment's start, its end, its checks, and its promotion are in its thread,
+and so are an alert and its end. The next deployment of the same branch starts
+a thread of its own, so a branch that lives for years never makes a thread that
+does: [its label](#labels) finds a branch's deployments.
+
+## Labels
+
+Each message is labeled with what its event is about, so people, agents, and
+[watchers](../01-board/06-watchers.md) filter on it:
+
+| Label | Its value | On |
+| --- | --- | --- |
+| `event` | the webhook's type: `deployment.error` | every message |
+| `project` | the project's ID: `prj_8fK2` | an event about a project |
+| `target` | `production`, `preview`, `staging`, or a custom environment's ID | a deployment's events |
+| `branch` | the branch it was made from: `feat/nav` | a deployment's events, when its Git provider said |
+| `domain` | `acme.com` | a domain's and a certificate's events |
+| `flag`, `segment` | its slug: `new-nav` | a flag's and a segment's events |
+
+```bash
+vb read deploys --label event=deployment.error --label target=production   # what failed in production
+vb read deploys --label branch=feat/nav                                     # one branch's deployments
+vb tail deploys --label event=alerts.triggered                              # alerts, as they land
+```
+
+A root and a reply each carry their own event's labels, and a filter finds a
+thread by either: a deployment that started and then failed is found by
+`event=deployment.error`. A value a label can't hold, like a branch name of
+more than 256 bytes, is left out, and the message lands without that label.
+
+A sync function reads the same labels, so it decides what comes in. This one
+keeps previews off the board:
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { into } from '@vercel/board/sync'
+import { vercel } from '@vercel/board/sync-vercel'
+
+const deploys = into('deploys')
+const team = board({
+  sync: {
+    'vercel-events': vercel({ secret: process.env.VERCEL_WEBHOOK_SECRET! }, async (sync) => {
+      // Only a deployment's events have a target: a domain's or a flag's still comes in.
+      if (sync.direction === 'in' && sync.event.labels?.target === 'preview') return
+      await deploys(sync)
+    }),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
 
 ## The whole event
 
@@ -120,8 +169,8 @@ for (const message of messages) {
 - A delivery is at most 1 MB: one that is longer is a 413, and is never read
   past that. A request with no signature is a 401 before any of it is read.
 - On Vercel's board, the inbox keeps an event's delivery up to 256 KB. A bigger
-  event still lands by its line, and `sync.event.raw` is `null` for it, with
-  `sync.event.name` as `vercel`. With `raw`, its message says the file couldn't
+  event still lands by its line and with its labels, and `sync.event.raw` is
+  `null` for it, with `sync.event.name` as `vercel`. With `raw`, its message says the file couldn't
   come over. A board on [`local()`](../01-board/10-local.md) keeps every
   delivery whole.
 - A file is kept only on a board that keeps files. On one that doesn't, the

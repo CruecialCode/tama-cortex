@@ -31,13 +31,14 @@ function setup(options: VercelOptions = { secret }) {
  */
 const about = (project: string | null, payload: object) => ({ user: { id: 'usr_1' }, team: { id: 'team_1' }, ...(project ? { project: { id: project } } : {}), ...payload })
 
-const deployment = (type: string, id: string, branch = 'main') => ({
+/** An event of deployment `of`, which is one of its own unless a test says whose it is. */
+const deployment = (type: string, id: string, branch = 'main', of = `dpl_${id}`) => ({
   id, type, createdAt: 1_790_000_000_000,
   payload: {
     ...about('prj_web', {}),
     name: 'web', target: 'production' as string | null, project: { id: 'prj_web' },
-    deployment: { id: `dpl_${id}`, customEnvironmentId: null as string | null, name: 'web', url: 'web-abc.vercel.app', meta: { githubCommitRef: branch, githubCommitSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', githubCommitMessage: 'fix: checkout totals\n\nThe cart summed before discounts.' } },
-    links: { deployment: `https://vercel.com/acme/web/dpl_${id}`, project: 'https://vercel.com/acme/web' },
+    deployment: { id: of, customEnvironmentId: null as string | null, name: 'web', url: 'web-abc.vercel.app', meta: { githubCommitRef: branch, githubCommitSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', githubCommitMessage: 'fix: checkout totals\n\nThe cart summed before discounts.' } },
+    links: { deployment: `https://vercel.com/acme/web/${of}`, project: 'https://vercel.com/acme/web' },
   },
 })
 
@@ -52,19 +53,47 @@ it("lands a delivery as a message from Vercel: a line to read, its commit, and i
   expect(event).toMatchObject({
     kind: 'message',
     channel: 'deploys:prj_web',
-    thread: 'deploys:prj_web:deployment:prj_web:main',
+    thread: 'deploys:prj_web:deployment:dpl_evt_1',
     message: 'evt_1',
     author: { id: 'deploys:user:vercel', name: 'Vercel', isBot: true },
   })
   expect(event.kind === 'message' && [event.text, event.files]).toEqual(['web: production deployment failed (main)\n`a1b2c3d fix: checkout totals`\nhttps://vercel.com/acme/web/dpl_evt_1', undefined])
 })
 
-it("keeps a project's deployments on one branch in one thread, and another branch's in another", async () => {
+it("keeps one deployment's events in one thread, and the next deployment of the same branch in another", async () => {
   const send = setup()
   const threads = []
-  for (const [type, id, branch] of [['deployment.error', 'evt_1', 'main'], ['deployment.succeeded', 'evt_2', 'main'], ['deployment.error', 'evt_3', 'fix/login']] as const)
-    threads.push((await send(deployment(type, id, branch))).received[0]!.event.thread)
-  expect(threads).toEqual(['deploys:prj_web:deployment:prj_web:main', 'deploys:prj_web:deployment:prj_web:main', 'deploys:prj_web:deployment:prj_web:fix/login'])
+  for (const [type, id, of] of [['deployment.created', 'evt_1', 'dpl_1'], ['deployment.error', 'evt_2', 'dpl_1'], ['deployment.created', 'evt_3', 'dpl_2'], ['deployment.succeeded', 'evt_4', 'dpl_2']] as const)
+    threads.push((await send(deployment(type, id, 'main', of))).received[0]!.event.thread)
+  expect(threads).toEqual(['deploys:prj_web:deployment:dpl_1', 'deploys:prj_web:deployment:dpl_1', 'deploys:prj_web:deployment:dpl_2', 'deploys:prj_web:deployment:dpl_2'])
+})
+
+it('labels each message with what its event is about: its type, its project, and what its line names, where a label can hold it', async () => {
+  const send = setup()
+  let sent = 0
+  const labels = async (type: string, payload: object) => {
+    const { event } = (await send({ id: `evt_${++sent}`, type, payload })).received[0]!
+    return event.kind === 'message' ? event.labels : null
+  }
+  const failed = deployment('deployment.error', 'evt_d', 'feat/nav')
+  expect(await labels(failed.type, failed.payload)).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'production', branch: 'feat/nav' })
+  // One with no branch, as a deployment made from the CLI is, has none to say.
+  expect(await labels(failed.type, { ...failed.payload, target: null, deployment: { ...failed.payload.deployment, meta: {} } })).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'preview' })
+  expect(await labels('project.domain.verified', about('prj_web', { domain: { name: 'acme.com' } }))).toEqual({ event: 'project.domain.verified', project: 'prj_web', domain: 'acme.com' })
+  // A domain is the team's, and a certificate is the first name's it covers.
+  expect(await labels('domain.renewal.failed', about(null, { domain: { name: 'acme.com' } }))).toEqual({ event: 'domain.renewal.failed', domain: 'acme.com' })
+  expect(await labels('domain.certificate.renew', about(null, { cert: { cns: ['acme.com', 'www.acme.com'] } }))).toEqual({ event: 'domain.certificate.renew', domain: 'acme.com' })
+  expect(await labels('flag.updated', about('prj_web', { flag: { slug: 'new-nav' } }))).toEqual({ event: 'flag.updated', project: 'prj_web', flag: 'new-nav' })
+  expect(await labels('flag.segment.updated', about('prj_web', { segment: { slug: 'staff' } }))).toEqual({ event: 'flag.segment.updated', project: 'prj_web', segment: 'staff' })
+  expect(await labels('project.env-variable.updated', about('prj_web', { envVarId: 'env_1' }))).toEqual({ event: 'project.env-variable.updated', project: 'prj_web' })
+  // One it has no line for is still its type, and its project's or its domain's.
+  expect(await labels('sandbox.session.started', about('prj_web', {}))).toEqual({ event: 'sandbox.session.started', project: 'prj_web' })
+  expect(await labels('marketplace.invoice.paid', about(null, {}))).toEqual({ event: 'marketplace.invoice.paid' })
+  // A board refuses a label of more than 256 bytes, or with a control character: the message lands without that one.
+  const long = { ...failed.payload, deployment: { ...failed.payload.deployment, meta: { githubCommitRef: `feat/${'é'.repeat(126)}` } } }
+  expect(await labels(failed.type, long)).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'production' })
+  expect(await labels(failed.type, { ...long, deployment: { ...long.deployment, meta: { githubCommitRef: `feat/${'é'.repeat(125)}` } } })).toMatchObject({ branch: `feat/${'é'.repeat(125)}` })
+  expect(await labels(failed.type, { ...long, deployment: { ...long.deployment, meta: { githubCommitRef: 'feat/\u0007' } } })).toEqual({ event: 'deployment.error', project: 'prj_web', target: 'production' })
 })
 
 it('threads any other event by the domain or project it names, or by its type with neither', async () => {
@@ -87,7 +116,7 @@ it("reads an event's project where its delivery says it, so two projects' events
   expect(await lands('project.rolling-release.started', about('prj_web', { projectId: 'prj_web', projectName: 'web', userId: 'usr_1' }))).toEqual(['deploys:prj_web', 'deploys:prj_web:project:prj_web'])
   expect(await lands('flag.updated', about('prj_web', { flag: { id: 'flag_1', slug: 'new-nav', projectId: 'prj_web' } }))).toEqual(['deploys:prj_web', 'deploys:prj_web:flag:prj_web:new-nav'])
   expect(await lands('flag.segment.created', about('prj_docs', { segment: { id: 'seg_1', slug: 'staff', projectId: 'prj_docs' } }))).toEqual(['deploys:prj_docs', 'deploys:prj_docs:segment:prj_docs:staff'])
-  expect(await lands('deployment.checkrun.start', about('prj_web', { checkRun: { id: 'run_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' } }))).toEqual(['deploys:prj_web', 'deploys:prj_web:checkrun:run_1'])
+  expect(await lands('deployment.checkrun.start', about('prj_web', { checkRun: { id: 'run_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' } }))).toEqual(['deploys:prj_web', 'deploys:prj_web:deployment:dpl_1'])
   // A rollback's own payload names no project, and a project's domain's names only the domain: each is its project's all the same.
   expect(await lands('deployment.rollback', about('prj_web', { fromDeploymentId: 'dpl_2', fromDeploymentUrl: 'web-def.vercel.app', toDeploymentId: 'dpl_1', toDeploymentUrl: 'web-abc.vercel.app' }))).toEqual(['deploys:prj_web', 'deploys:prj_web:project:prj_web'])
   expect(await lands('project.domain.verified', about('prj_web', { domain: { name: 'acme.com', classification: 'apex' } }))).toEqual(['deploys:prj_web', 'deploys:prj_web:domain:acme.com'])
@@ -104,13 +133,13 @@ it('says each event in a line a person reads, with the link its payload has, in 
     return [event.kind === 'message' ? event.text : null, event.thread.replace('deploys:', '')]
   }
   const preview = { ...deployment('deployment.created', 'evt_p', 'feat/nav').payload, target: null }
-  expect(await landed('deployment.build-requested', preview)).toEqual(['web: preview deployment is queued to build (feat/nav)\n`a1b2c3d fix: checkout totals`\nhttps://vercel.com/acme/web/dpl_evt_p', 'prj_web:deployment:prj_web:feat/nav'])
-  // A deleted deployment's event has no link: there is nothing to open.
-  expect(await landed('deployment.cleanup', about('prj_web', { deployment: { id: 'dpl_1', name: 'web', url: 'web-abc.vercel.app', target: null, meta: { githubCommitRef: 'feat/nav' } } }))).toEqual(['web: preview deployment was deleted (feat/nav)', 'prj_web:deployment:prj_web:feat/nav'])
+  expect(await landed('deployment.build-requested', preview)).toEqual(['web: preview deployment is queued to build (feat/nav)\n`a1b2c3d fix: checkout totals`\nhttps://vercel.com/acme/web/dpl_evt_p', 'prj_web:deployment:dpl_evt_p'])
+  // A deleted deployment's event has no link: there is nothing to open. It, its checks and a check run are all about deployment dpl_1: they share its thread.
+  expect(await landed('deployment.cleanup', about('prj_web', { deployment: { id: 'dpl_1', name: 'web', url: 'web-abc.vercel.app', target: null, meta: { githubCommitRef: 'feat/nav' } } }))).toEqual(['web: preview deployment was deleted (feat/nav)', 'prj_web:deployment:dpl_1'])
   // Its checks' events have no dashboard link either: the deployment's own address opens it.
-  expect(await landed('deployment.checks.succeeded', about('prj_web', { deployment: { id: 'dpl_1', name: 'web', url: 'web-abc.vercel.app', projectId: 'prj_web', target: 'production' } }))).toEqual(['web: production deployment passed its checks\nhttps://web-abc.vercel.app', 'prj_web:deployment:prj_web:production'])
+  expect(await landed('deployment.checks.succeeded', about('prj_web', { deployment: { id: 'dpl_1', name: 'web', url: 'web-abc.vercel.app', projectId: 'prj_web', target: 'production' } }))).toEqual(['web: production deployment passed its checks\nhttps://web-abc.vercel.app', 'prj_web:deployment:dpl_1'])
   expect(await landed('deployment.rollback', about('prj_web', { fromDeploymentId: 'dpl_2', fromDeploymentUrl: 'web-def.vercel.app', toDeploymentId: 'dpl_1', toDeploymentUrl: 'web-abc.vercel.app' }))).toEqual(['rolled back to web-abc.vercel.app, from web-def.vercel.app\nhttps://web-abc.vercel.app', 'prj_web:project:prj_web'])
-  expect(await landed('deployment.checkrun.cancel', about('prj_web', { checkRun: { id: 'run_1', checkId: 'chk_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' } }))).toEqual(['a check was asked to stop on deployment dpl_1', 'prj_web:checkrun:run_1'])
+  expect(await landed('deployment.checkrun.cancel', about('prj_web', { checkRun: { id: 'run_1', checkId: 'chk_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' } }))).toEqual(['a check was asked to stop on deployment dpl_1', 'prj_web:deployment:dpl_1'])
 
   expect(await landed('project.created', about('prj_web', { project: { id: 'prj_web', name: 'web' } }))).toEqual(['project web was created', 'prj_web:project:prj_web'])
   expect(await landed('project.renamed', about('prj_web', { project: { id: 'prj_web', name: 'web' }, previousName: 'www' }))).toEqual(['project www was renamed to web', 'prj_web:project:prj_web'])
@@ -155,62 +184,104 @@ it("says an event by its type where it has no line for it, or its payload lacks 
   expect(await text('constructor', {})).toBe('constructor')
 })
 
-it("says a deployment's target as its event does: production for one promoted, the one its checks ran for, and an environment of the team's own by its ID", async () => {
+it("says a deployment's target as its event does, in its line and as its label: production for one promoted, the one its checks ran for, and an environment of the team's own by its ID", async () => {
   const send = setup()
   const landed = async (delivery: object) => {
     const { event } = (await send(delivery)).received[0]!
-    return [event.kind === 'message' ? event.text.split('\n')[0] : null, event.thread]
+    return event.kind === 'message' ? [event.text.split('\n')[0], event.labels?.target] : null
   }
   // A promoted deployment's payload has no `target`.
   const { target: _target, ...promoted } = deployment('deployment.promoted', 'evt_1').payload
-  expect(await landed({ id: 'evt_1', type: 'deployment.promoted', payload: promoted })).toEqual(['web: production deployment was promoted (main)', 'deploys:prj_web:deployment:prj_web:main'])
+  expect(await landed({ id: 'evt_1', type: 'deployment.promoted', payload: promoted })).toEqual(['web: production deployment was promoted (main)', 'production'])
   expect(await landed({ id: 'evt_2', type: 'deployment.promoted', payload: { ...promoted, deployment: { ...promoted.deployment, meta: {} } } })).toEqual([
     'web: production deployment was promoted',
-    'deploys:prj_web:deployment:prj_web:production',
+    'production',
   ])
   // A preview's target is null, and its checks' events name the project and the target on the deployment.
   expect(await landed({ id: 'evt_3', type: 'deployment.created', payload: { ...promoted, target: null, deployment: { ...promoted.deployment, meta: {} } } })).toEqual([
     'web: preview deployment started',
-    'deploys:prj_web:deployment:prj_web:preview',
+    'preview',
   ])
   expect(await landed({ id: 'evt_4', type: 'deployment.checks.failed', payload: about('prj_web', { deployment: { id: 'dpl_4', name: 'web', url: 'web-abc.vercel.app', projectId: 'prj_web', target: 'production' } }) })).toEqual([
     'web: production deployment failed its checks',
-    'deploys:prj_web:deployment:prj_web:production',
+    'production',
   ])
   // An environment of the team's own has a target of null too, and its ID on the deployment: its name isn't in the event.
   expect(await landed({ id: 'evt_5', type: 'deployment.created', payload: { ...promoted, target: null, deployment: { ...promoted.deployment, customEnvironmentId: 'env_staging', meta: {} } } })).toEqual([
     'web: env_staging deployment started',
-    'deploys:prj_web:deployment:prj_web:env_staging',
+    'env_staging',
   ])
 })
 
-it('lands on a board as messages from Vercel: the first about something starts a thread, and the next is a reply in it', async () => {
+it('lands on a board as messages from Vercel: the first about a deployment starts a thread, the next is a reply in it, and each is found by its labels', async () => {
   const board = testBoard({ sync: { 'vercel-events': vercel({ secret }, into('deploys')) } })
   const julian = caller(board.fetch, await personToken())
   const deliver = (delivery: unknown) => {
     const body = JSON.stringify(delivery)
     return board.fetch(new Request(`${BOARD_URL}/webhooks/vercel-events`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex') } }))
   }
-  type Message = { id: string; text: string; re: string | null; author: { name: string; platform: string } }
-  const messages = async () => (await julian('GET', '/messages?channel=deploys')).body.messages as Message[]
+  type Message = { id: string; text: string; re: string | null; labels: Record<string, string>; author: { name: string; platform: string } }
+  const messages = async () => ((await julian('GET', '/messages?channel=deploys')).body.messages as Message[]).sort((a, b) => Number(a.id) - Number(b.id))
+  const lines = async () => (await messages()).map(({ text }) => text.split('\n')[0])
+  /** The channel's threads that hold a message with every one of `labels`: each one's first line, and its newest reply's. */
+  const threads = async (...labels: string[]) =>
+    ((await julian('GET', `/threads?channel=deploys${labels.map((label) => `&label=${encodeURIComponent(label)}`).join('')}`)).body.threads as { message: Message; last: Message | null }[])
+      .map(({ message, last }) => [message.text.split('\n')[0], last?.text.split('\n')[0] ?? null])
 
-  const lines = async () => (await messages()).sort((a, b) => Number(a.id) - Number(b.id)).map(({ text }) => text.split('\n')[0])
-
-  expect((await deliver(deployment('deployment.error', 'evt_1'))).status).toBe(200)
+  expect((await deliver(deployment('deployment.created', 'evt_1', 'main', 'dpl_1'))).status).toBe(200)
   await vi.waitFor(async () => expect(await messages()).toHaveLength(1))
-  expect((await deliver(deployment('deployment.succeeded', 'evt_2'))).status).toBe(200)
+  expect((await deliver(deployment('deployment.error', 'evt_2', 'main', 'dpl_1'))).status).toBe(200)
   // Sent again, as Vercel does when it hears no answer: it lands once. The delivery after it lands last, so by then a second copy would be there.
-  expect((await deliver(deployment('deployment.succeeded', 'evt_2'))).status).toBe(200)
-  expect((await deliver(deployment('deployment.error', 'evt_3', 'fix/login'))).status).toBe(200)
-  await vi.waitFor(async () => expect(await lines()).toContain('web: production deployment failed (fix/login)'))
-  expect(await lines()).toEqual(['web: production deployment failed (main)', 'web: production deployment succeeded (main)', 'web: production deployment failed (fix/login)'])
+  expect((await deliver(deployment('deployment.error', 'evt_2', 'main', 'dpl_1'))).status).toBe(200)
+  // The same branch's next deployment, and a preview of another branch.
+  expect((await deliver(deployment('deployment.created', 'evt_3', 'main', 'dpl_2'))).status).toBe(200)
+  const preview = deployment('deployment.error', 'evt_4', 'fix/login')
+  expect((await deliver({ ...preview, payload: { ...preview.payload, target: null } })).status).toBe(200)
+  await vi.waitFor(async () => expect(await lines()).toContain('web: preview deployment failed (fix/login)'))
+  expect(await lines()).toEqual(['web: production deployment started (main)', 'web: production deployment failed (main)', 'web: production deployment started (main)', 'web: preview deployment failed (fix/login)'])
 
-  const [failed, fixed, other] = (await messages()).sort((a, b) => Number(a.id) - Number(b.id))
-  expect(failed).toMatchObject({ re: null, author: { name: 'Vercel', platform: 'vercel' } })
-  expect(failed!.text.split('\n')[2]).toBe('https://vercel.com/acme/web/dpl_evt_1')
-  expect(fixed).toMatchObject({ re: failed!.id, author: { name: 'Vercel', platform: 'vercel' } })
-  // Another branch's is a thread of its own.
-  expect(other!.re).toBeNull()
+  const [started, failed, next, other] = await messages()
+  expect(started).toMatchObject({ re: null, author: { name: 'Vercel', platform: 'vercel' } })
+  expect(started!.text.split('\n')[2]).toBe('https://vercel.com/acme/web/dpl_1')
+  expect(failed).toMatchObject({ re: started!.id, author: { name: 'Vercel', platform: 'vercel' } })
+  // The branch's next deployment is a thread of its own, so a branch that lives on never makes one thread that does.
+  expect([next!.re, other!.re]).toEqual([null, null])
+  // A root and a reply each say what their own event is about.
+  expect([started, failed, next, other].map((message) => message!.labels)).toEqual([
+    { event: 'deployment.created', project: 'prj_web', target: 'production', branch: 'main' },
+    { event: 'deployment.error', project: 'prj_web', target: 'production', branch: 'main' },
+    { event: 'deployment.created', project: 'prj_web', target: 'production', branch: 'main' },
+    { event: 'deployment.error', project: 'prj_web', target: 'preview', branch: 'fix/login' },
+  ])
+  // So a reader narrows to what failed in production, which is a reply here, and to a branch's deployments, which no thread holds together.
+  expect(await threads('event=deployment.error', 'target=production')).toEqual([['web: production deployment started (main)', 'web: production deployment failed (main)']])
+  expect(await threads('branch=fix/login')).toEqual([['web: preview deployment failed (fix/login)', null]])
+  expect(await threads('branch=main')).toHaveLength(2)
+})
+
+it("hands a sync function each event's labels, so one keeps a preview's deployments off the board and lets the rest in", async () => {
+  const deploys = into('deploys')
+  const board = testBoard({
+    sync: {
+      'vercel-events': vercel({ secret }, async (sync) => {
+        if (sync.direction === 'in' && sync.event.labels?.target === 'preview') return
+        await deploys(sync)
+      }),
+    },
+  })
+  const julian = caller(board.fetch, await personToken())
+  const deliver = (delivery: unknown) => {
+    const body = JSON.stringify(delivery)
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/vercel-events`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex') } }))
+  }
+  const lines = async () => ((await julian('GET', '/messages?channel=deploys')).body.messages as { id: string; text: string }[]).sort((a, b) => Number(a.id) - Number(b.id)).map(({ text }) => text.split('\n')[0])
+  const preview = deployment('deployment.error', 'evt_1', 'feat/nav')
+  expect((await deliver({ ...preview, payload: { ...preview.payload, target: null } })).status).toBe(200)
+  expect((await deliver(deployment('deployment.error', 'evt_2'))).status).toBe(200)
+  // A domain's event has no target, so it comes in. It lands last: by then the preview's would be there.
+  expect((await deliver({ id: 'evt_3', type: 'domain.renewal.failed', payload: about(null, { domain: { name: 'acme.com' } }) })).status).toBe(200)
+  await vi.waitFor(async () => expect(await lines()).toContain("acme.com couldn't be renewed"))
+  expect(await lines()).toEqual(['web: production deployment failed (main)', "acme.com couldn't be renewed"])
 })
 
 it('keeps an event a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
@@ -380,7 +451,7 @@ it('lets what runs it verify a delivery itself, and say which channel it is in',
   })
   expect((await send(deployment('deployment.error', 'evt_1'), { 'x-vercel-signature': 'unsigned' })).status).toBe(401)
   const { received } = await send(deployment('deployment.error', 'evt_2'), { 'x-vercel-signature': 'unsigned', 'x-checked-by': 'host', 'x-board-sync': 'syn_1' })
-  expect(received[0]!.event).toMatchObject({ channel: 'deploys:syn_1', thread: 'deploys:syn_1:deployment:prj_web:main' })
+  expect(received[0]!.event).toMatchObject({ channel: 'deploys:syn_1', thread: 'deploys:syn_1:deployment:dpl_evt_2' })
   expect(seen).toEqual(['no one', 'host'])
 })
 

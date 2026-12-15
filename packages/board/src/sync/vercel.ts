@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { sha256 } from '../client/ids.ts'
 import type { ExternalAuthor, ExternalFile } from '../contract/external.ts'
+import { LABEL_VALUE_MAX, NewLabelValue } from '../contract/schemas.ts'
 import { envelope, eventSchema } from './events.ts'
 import type { SyncFn } from './fn.ts'
 import { SyncProvider, type Receive, type ResolvedTarget, type SyncContext } from './provider.ts'
@@ -17,9 +18,10 @@ export type VercelWebhook = z.infer<typeof VercelWebhook>
 
 const [messageEvent] = eventSchema('vercel', 'event').options
 /**
- * A Vercel event on its way in: `name` is the webhook's type (`deployment.error`), and `raw` the
- * delivery. `raw` is null for one too big for the board's inbox to keep, and its `name` is then
- * `vercel`: what it says is still its message's text.
+ * A Vercel event on its way in: `name` is the webhook's type (`deployment.error`), `raw` the
+ * delivery, and `labels` what it is about, which its message carries. `raw` is null for one too big
+ * for the board's inbox to keep, and its `name` is then `vercel`: what it says is still its
+ * message's text, and what it is about its labels.
  */
 export const VercelEvent = messageEvent.extend({ name: z.string().min(1), raw: VercelWebhook.nullable() })
 export type VercelEvent = z.infer<typeof VercelEvent>
@@ -52,7 +54,6 @@ type Payload = {
   previousName?: unknown
   project?: { id?: unknown; name?: unknown }
   deployment?: { id?: unknown; name?: unknown; url?: unknown; inspectorUrl?: unknown; target?: unknown; customEnvironmentId?: unknown; meta?: Record<string, unknown> }
-  checkRun?: { id?: unknown }
   flag?: { slug?: unknown }
   segment?: { slug?: unknown }
   domain?: { name?: unknown }
@@ -125,17 +126,21 @@ function listed(names: unknown): string | null {
   return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ')
 }
 
+/** What an event is about, beyond its type and its project: each is a label on its message. */
+type About = Partial<Record<'target' | 'branch' | 'domain' | 'flag' | 'segment', string | null>>
+
 /**
  * What an event says, as a person reads it: its line, the link that opens what it is about, and
- * what it is about, which names its thread. Null where the payload doesn't hold what the line
- * needs: the event then lands by its type.
+ * what it is about, which names its thread and labels its message. Null where the payload doesn't
+ * hold what the line needs: the event then lands by its type.
  */
-type Told = { line: string; more?: string | null; url?: string | null; subject?: string | null }
+type Told = { line: string; more?: string | null; url?: string | null; subject?: string | null; about?: About }
 type Tell = (payload: Payload, type: string) => Told | null
 
 /**
  * A deployment's event: `<project>: <target> deployment <what happened> (<branch>)`, its commit
- * under it, in the thread of its project's branch, or of its target with none.
+ * under it, in the deployment's own thread. A thread ends when its deployment does, so a branch
+ * that lives for years never makes one that does too: a branch's deployments are found by its label.
  */
 const deployment =
   (happened: string): Tell =>
@@ -144,14 +149,15 @@ const deployment =
     const target = targetOf(type, payload)
     if (!name || !target) return null
     const branch = branchOf(payload)
-    const project = projectOf(payload)
+    const id = text(payload.deployment?.id)
     const host = text(payload.deployment?.url)
     return {
       line: `${name}: ${target} deployment ${happened}${branch ? ` (${branch})` : ''}`,
       more: commitOf(payload),
       // Its checks' events carry no link to the dashboard, and a deleted deployment has nowhere to open.
       url: text(payload.links?.deployment) ?? text(payload.deployment?.inspectorUrl) ?? (type.startsWith('deployment.checks.') && host ? `https://${host}` : null),
-      subject: project ? `deployment:${project}:${branch ?? target}` : null,
+      subject: id ? `deployment:${id}` : null,
+      about: { target, branch },
     }
   }
 
@@ -160,7 +166,7 @@ const domain =
   (says: (name: string, payload: Payload) => string, named: (payload: Payload) => unknown = (payload) => payload.domain?.name): Tell =>
   (payload) => {
     const name = text(named(payload))
-    return name ? { line: says(name, payload), subject: `domain:${name}` } : null
+    return name ? { line: says(name, payload), subject: `domain:${name}`, about: { domain: name } } : null
   }
 
 /** A certificate's event, in the thread of the first domain it is for. */
@@ -169,7 +175,7 @@ const certificate =
   (payload) => {
     const names = listed(named(payload))
     const first = Array.isArray(named(payload)) ? text((named(payload) as unknown[])[0]) : null
-    return names && first ? { line: `certificate ${says} ${names}`, subject: `domain:${first}` } : null
+    return names && first ? { line: `certificate ${says} ${names}`, subject: `domain:${first}`, about: { domain: first } } : null
   }
 
 /** A project's event, by the project's name where the payload has it and its ID where it doesn't, in the project's thread. */
@@ -187,19 +193,18 @@ const flag =
     const slug = text(payload[kind]?.slug)
     if (!slug) return null
     const owner = projectOf(payload)
-    return { line: `${kind === 'flag' ? 'flag' : 'flag segment'} ${slug} ${happened}`, subject: `${kind}:${owner ?? 'team'}:${slug}` }
+    return { line: `${kind === 'flag' ? 'flag' : 'flag segment'} ${slug} ${happened}`, subject: `${kind}:${owner ?? 'team'}:${slug}`, about: { [kind]: slug } }
   }
 
 /**
  * A check run's event, which Vercel sends whoever runs the check: its payload has IDs and no
- * names, so the line says the deployment's. One run's start and its end share a thread.
+ * names, so the line says the deployment's. It lands in that deployment's thread.
  */
 const checkRun =
   (happened: string): Tell =>
   (payload) => {
     const of = text(payload.deployment?.id)
-    const run = text(payload.checkRun?.id)
-    return of ? { line: `a check ${happened} on deployment ${of}`, subject: run ? `checkrun:${run}` : null } : null
+    return of ? { line: `a check ${happened} on deployment ${of}`, subject: `deployment:${of}` } : null
   }
 
 /** How many DNS records an event says were created, updated, and deleted. */
@@ -289,29 +294,28 @@ const TELLS: Record<string, Tell> = {
   'flag.segment.deleted': flag('segment', 'was deleted'),
 }
 
+/** Whether a label can hold a value: Vercel's board keeps one of up to 256 bytes, with no control character. */
+const fits = (value: string | null | undefined): value is string => typeof value === 'string' && NewLabelValue.safeParse(value).success && new TextEncoder().encode(value).byteLength <= LABEL_VALUE_MAX
+
 /**
- * An event as it lands: the line a person reads, the link that opens what it is about, and what it
- * is about. An event this has no line for says its type and the domain or project it names, and is
- * about that domain, that project, or with neither, its own type.
+ * An event as it lands: its message's text, what it is about, which names its thread, and the
+ * same as labels. The text is the line a person reads, then what it has to add and its link, each
+ * on a line of its own, and nothing else of the payload: that is the file `raw` attaches. The
+ * labels are for a filter: the event's type, its project's ID, and what its line names, each where
+ * the event has it and a label can hold it. An event this has no line for says its type and the
+ * domain or project it names, and is about that domain, that project, or with neither, its own type.
  */
-function told(delivery: VercelWebhook): { line: string; more: string | null; url: string | null; subject: string } {
+function told(delivery: VercelWebhook): { text: string; subject: string; labels: Record<string, string> } {
   const payload = payloadOf(delivery)
   const tell = Object.hasOwn(TELLS, delivery.type) ? TELLS[delivery.type]!(payload, delivery.type) : null
   const named = text(payload.domain?.name)
   const owner = projectOf(payload)
   const subject = tell?.subject ?? (named ? `domain:${named}` : owner ? `project:${owner}` : delivery.type)
-  if (tell) return { line: tell.line, more: tell.more ?? null, url: tell.url ?? null, subject }
-  const about = named ?? text(payload.name) ?? text(payload.project?.name) ?? text(payload.projectName) ?? owner
-  return { line: about ? `${delivery.type}: ${about}` : delivery.type, more: null, url: text(payload.links?.project), subject }
-}
-
-/**
- * A delivery as a message: the line a person reads, then what it has to add and its link, each on
- * a line of its own. Nothing else of the payload: that is the file `raw` attaches.
- */
-function messageOf(delivery: VercelWebhook): string {
-  const { line, more, url } = told(delivery)
-  return [line, more, url].filter((part) => part !== null).join('\n')
+  const about = { event: delivery.type, project: owner, ...(tell ? tell.about : { domain: named }) }
+  const says = Object.fromEntries(Object.entries(about).filter((entry): entry is [string, string] => fits(entry[1])))
+  if (tell) return { text: [tell.line, tell.more ?? null, tell.url ?? null].filter((part) => part !== null).join('\n'), subject, labels: says }
+  const of = named ?? text(payload.name) ?? text(payload.project?.name) ?? text(payload.projectName) ?? owner
+  return { text: [of ? `${delivery.type}: ${of}` : delivery.type, text(payload.links?.project)].filter((part) => part !== null).join('\n'), subject, labels: says }
 }
 
 /** The delivery as the file a message carries: JSON, as Vercel sent it. */
@@ -375,8 +379,8 @@ async function signed(secret: string, body: Uint8Array<ArrayBuffer>, signature: 
 /**
  * Brings Vercel's events onto the board: `options` says how a delivery is verified, and `sync` what
  * each event does, like `into('deploys')`. Each lands as a message from Vercel that says what
- * happened, with its link, in one thread per thing it's about, and `raw: true` attaches the
- * delivery to it as a file. Nothing goes back: Vercel's events only come in.
+ * happened, with its link, in one thread per thing it's about, labeled with what that is, and
+ * `raw: true` attaches the delivery to it as a file. Nothing goes back: Vercel's events only come in.
  */
 export function vercel(options: VercelOptions, sync: SyncFn<VercelEvent>): VercelProvider {
   return new VercelProvider(options, sync)
@@ -409,19 +413,21 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
     const channel = `${key}:${this.config.channel?.(request, delivery) ?? projectOf(payloadOf(delivery)) ?? 'team'}`
     const { raw } = this.config
     const whole = typeof raw === 'function' ? raw(request, delivery) : raw === true
+    const said = told(delivery)
     await emit({
       dedupe: await keptAs(channel, delivery.id),
       raw: delivery,
       event: {
         kind: 'message',
         channel,
-        thread: `${channel}:${told(delivery).subject}`.slice(0, 300),
+        thread: `${channel}:${said.subject}`.slice(0, 300),
         subthread: null,
         message: delivery.id,
         isRoot: false,
-        text: messageOf(delivery),
+        text: said.text,
         context: null,
         author: author(key),
+        labels: said.labels,
         ...(whole ? { files: [{ type: 'file', name: 'event.json', mimeType: 'application/json', size: fileBody(delivery).byteLength } satisfies ExternalFile] } : {}),
       },
     })
