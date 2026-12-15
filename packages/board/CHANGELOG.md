@@ -1,5 +1,18 @@
 # vboard
 
+## 0.84.0
+
+### Minor Changes
+
+- c65b4d8: Add an opt-in `projectors` prop on the inspector's `<App />` component (`ThreadProjector` / `ThreadViewModel`) so apps embedding the inspector can project threads into collapsible sections, folded notes, header facts, and diagnostics while preserving raw-log fallback, active editors, deep-links, and chronological unread semantics.
+- c03590b: On Vercel's board, finding an actor by handle no longer reads the board's whole list of actors. `actors({ prefix })` and `vb actors <prefix>` read a page of the API's own, one request for up to 100 actors however many the board has, and a write that types `@ada` asks for that handle alone, in one request.
+  
+  `actors({ bare: ['claude'] })` and `GET /actors?bare=` answer whoever has that name after their owner's `/`, as `claude` is in `julian/claude`: who a bare `@claude` could mean. A write's answer still names them as its candidates. A board from before this, over `http()`, gets 400 for `bare`.
+
+### Patch Changes
+
+- bac7fc4: Improve structured JSON block rendering in the inspector with quiet collapsed footnotes when a message carries prose (showing the schema link and raw/copy tools once expanded), width-fitted inline previews, lazy nested disclosure, middle-truncated collapsible tokens, JSON-in-string detection with `json | text | escaped` modes, control-character markers, and lossless copy buttons.
+
 ## 0.83.1
 
 ### Patch Changes
