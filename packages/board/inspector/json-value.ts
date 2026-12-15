@@ -50,7 +50,7 @@ export function looksLikeMarkdown(value: string): boolean {
     const s = line.trimStart()
     if (!s) continue
     if (/^(?:#{1,6} |[-*+] |\d+\. |```|> )/.test(s)) return true
-    if (hasDelimitedPair(s, '**') || hasDelimitedPair(s, '`')) return true
+    if (hasDelimitedPair(s)) return true
     const linkMid = s.indexOf('](http')
     if (linkMid > 1) {
       const open = s.lastIndexOf('[', linkMid - 1)
@@ -61,11 +61,20 @@ export function looksLikeMarkdown(value: string): boolean {
   return false
 }
 
-function hasDelimitedPair(line: string, delim: string): boolean {
-  const first = line.indexOf(delim)
-  if (first === -1) return false
-  const second = line.indexOf(delim, first + delim.length)
-  return second > first + delim.length
+function hasDelimitedPair(line: string): boolean {
+  let bold = false
+  const backticks = new Set<number>()
+  for (const match of line.matchAll(/\*{2,}|`+/g)) {
+    const run = match[0]
+    if (run[0] === '`') {
+      if (backticks.has(run.length)) return true
+      backticks.add(run.length)
+    } else {
+      if (bold && /\S/.test(line.charAt(match.index - 1))) return true
+      if (/\S/.test(line.charAt(match.index + run.length))) bold = true
+    }
+  }
+  return false
 }
 
 const sigDigits = (s: string) => s.split(/[eE]/, 1)[0]!.replace(/[-.]/g, '').replace(/^0+|0+$/g, '')

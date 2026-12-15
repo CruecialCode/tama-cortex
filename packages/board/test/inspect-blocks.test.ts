@@ -98,11 +98,23 @@ describe('strings in a block', () => {
     expect(optIn).toMatch(/aria-pressed="false">markdown</)
     expect(optIn).toMatch(/aria-pressed="false">escaped</)
     expect(optIn).toContain('jv-str-box')
+  })
 
-    // Adversarial unclosed brackets/delimiters stay strictly linear and fast
+  it('recognizes inline Markdown across CRLF lines and skips empty delimiter runs', () => {
+    expect(looksLikeMarkdown('Notes:\r\n**bold**')).toBe(true)
+    expect(looksLikeMarkdown('Notes:\n**** then **unfinished')).toBe(false)
+    expect(looksLikeMarkdown('Notes:\n**** then **bold**')).toBe(true)
+    expect(looksLikeMarkdown('Notes:\n``code`')).toBe(false)
+    expect(looksLikeMarkdown('Notes:\n``code``')).toBe(true)
+    expect(looksLikeMarkdown('Notes:\n***\n****\n**  **')).toBe(false)
+    expect(looksLikeMarkdown('See [docs](https://example.com)\nline 2')).toBe(true)
+    expect(looksLikeMarkdown('Notes:\n[docs](https://example.com')).toBe(false)
+  })
+
+  it('ignores long unpaired runs even when the line break is in the sample', () => {
     expect(looksLikeMarkdown(`\n${'['.repeat(50_000)}`)).toBe(false)
-    expect(looksLikeMarkdown(`${'*'.repeat(50_000)}\n`)).toBe(false)
-    expect(looksLikeMarkdown(`See [docs](https://example.com)\nline 2`)).toBe(true)
+    expect(looksLikeMarkdown(`\n${'*'.repeat(50_000)}`)).toBe(false)
+    expect(looksLikeMarkdown(`\n**bold** ${'*'.repeat(50_000)}`)).toBe(true)
   })
 })
 

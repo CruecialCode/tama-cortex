@@ -226,27 +226,29 @@ function StringRow({ label, description, value, ancestors }: Row & { value: stri
   const token = !modes.length && isCollapsibleToken(value)
   const tokenSlotRef = useFitSlot('token', token && !open, value)
 
-  // JSON-in-string: behaves as a disclosure row (closed by default with quoted preview,
-  // inline `json | text | escaped` modes when opened) with a single disclosure tab stop.
+  const controls = modes.length > 0 && (
+    <span className="jv-modes" role="group" aria-label="String display">
+      {modes.map((name) => (
+        <button type="button" key={name} aria-pressed={mode === name} onClick={() => setChoice(name)}>{name}</button>
+      ))}
+    </span>
+  )
+
   if (parsed) {
     return (
       <div className="jv-row">
-        <button type="button" className="jv-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="jv-gut">
-            {open ? <ChevronDown size={12} strokeWidth={1.75} /> : <ChevronRight size={12} strokeWidth={1.75} />}
-          </span>
-          <span className="jv-main">
-            {key}
-            {!open && <span className="jv-one jv-string">&quot;{parsedPreview}&quot;</span>}
-          </span>
-        </button>
-        {open && (
-          <span className="jv-modes jv-modes-inline" role="group" aria-label="String display">
-            {modes.map((name) => (
-              <button type="button" key={name} aria-pressed={mode === name} onClick={() => setChoice(name)}>{name}</button>
-            ))}
-          </span>
-        )}
+        <div className="jv-disclosure">
+          <button type="button" className="jv-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <span className="jv-gut">
+              {open ? <ChevronDown size={12} strokeWidth={1.75} /> : <ChevronRight size={12} strokeWidth={1.75} />}
+            </span>
+            <span className="jv-main">
+              {key}
+              {!open && <span className="jv-one jv-string">&quot;{parsedPreview}&quot;</span>}
+            </span>
+          </button>
+          {open && controls}
+        </div>
         <CopyValue value={value} />
         {open && (
           mode === 'json'
@@ -326,27 +328,43 @@ function StringRow({ label, description, value, ancestors }: Row & { value: stri
       }
     >
       {key}
-      {modes.length > 0 && (
-        <span className="jv-modes" role="group" aria-label="String display">
-          {modes.map((name) => (
-            <button type="button" key={name} aria-pressed={mode === name} onClick={() => setChoice(name)}>{name}</button>
-          ))}
-        </span>
-      )}
+      {controls}
     </TreeRow>
   )
 }
 
 function MarkdownString({ value }: { value: string }) {
   const [expanded, setExpanded] = useState(false)
-  const clamp = value.length > 480 || value.split(/\r?\n/, 9).length > 8
-  const display = clamp && !expanded ? value.slice(0, 400).split(/\r?\n/, 7).join('\n').trimEnd() + '…' : value
+  const [clipped, setClipped] = useState(false)
+  const content = useRef<HTMLDivElement>(null)
+  const markdown = useMemo(() => (
+    <Markdown remarkPlugins={MD_PLUGINS} components={MD_COMPONENTS} skipHtml>{value}</Markdown>
+  ), [value])
+
+  useEffect(() => {
+    if (expanded) return
+    // Observe the full content: the preview stays seven lines tall even as the text reflows.
+    const el = content.current!
+    const preview = el.parentElement!
+    const observer = new ResizeObserver(() => setClipped(el.offsetHeight > preview.clientHeight))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [expanded])
+
   return (
     <>
-      <div className="jv-md text">
-        <Markdown remarkPlugins={MD_PLUGINS} components={MD_COMPONENTS} skipHtml>{display}</Markdown>
+      <div
+        className={expanded ? undefined : 'jv-md-preview'}
+        data-clipped={clipped && !expanded ? '' : undefined}
+        onFocus={(event) => {
+          if (clipped && !expanded && event.target.getBoundingClientRect().bottom > event.currentTarget.getBoundingClientRect().bottom) {
+            setExpanded(true)
+          }
+        }}
+      >
+        <div ref={content} className="jv-md text">{markdown}</div>
       </div>
-      {clamp && (
+      {clipped && (
         <button type="button" className="jv-more faint" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? 'Show less' : `Show all (${value.length} chars)`}
         </button>

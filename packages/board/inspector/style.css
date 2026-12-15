@@ -600,7 +600,7 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .jv { display: grid; grid-template-columns: [gut] var(--jv-gut) [main] minmax(0, 1fr) [act] var(--jv-act) [end]; }
 .jv-root { grid-column: gut / end; cursor: text; }
 .jv-kids { grid-column: gut / end; padding-left: 2ch; }
-.jv-kids:not(:has(> .jv-row > .jv-toggle)) {
+.jv-kids:not(:has(> .jv-row > :is(.jv-toggle, .jv-disclosure))) {
   grid-template-columns: [gut] 0 [main] minmax(0, 1fr) [act] var(--jv-act) [end];
   padding-left: 3ch;
 }
@@ -654,8 +654,12 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .jv-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .jv-text { color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--jv-line); }
 .jv-control { display: inline-block; padding: 0 3px; margin: 0 1px; border: 1px solid var(--hairline); color: var(--muted); font-size: 10px; line-height: 15px; }
-.jv-modes { display: inline-flex; gap: 1.5ch; white-space: nowrap; }
-.jv-modes-inline { grid-column: main; grid-row: 1; justify-self: end; padding-right: 1ch; }
+.jv-disclosure { grid-column: gut / act; display: flex; flex-wrap: wrap; }
+.jv-disclosure > .jv-toggle { flex: 1 1 8ch; min-width: 0; grid-template-columns: [gut] var(--jv-gut) [main] minmax(0, 1fr); }
+.jv-disclosure > .jv-toggle[aria-expanded='true'] .jv-key { max-width: 100%; }
+.jv-disclosure > .jv-modes { margin-left: var(--jv-gut); }
+.jv-main:has(> .jv-modes) { flex-wrap: wrap; row-gap: 0; }
+.jv-modes { display: inline-flex; flex-wrap: wrap; column-gap: 1ch; }
 .jv-modes button { color: var(--muted); }
 .jv-modes button[aria-pressed='true'] { color: var(--bright); text-decoration: underline; text-underline-offset: 3px; }
 .jv-modes button:hover { color: var(--bright); }
@@ -664,8 +668,10 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
   padding: 8px 1ch;
   border: 1px solid var(--hairline);
 }
-.jv-str-box > .jv-more { margin-top: 6px; }
-.jv-md { font-size: 12px; line-height: var(--jv-line); color: var(--dim); }
+.jv-str-box > .jv-more { margin-top: 6px; text-align: left; }
+.jv-md-preview { max-height: calc(7 * var(--jv-line)); overflow: clip; }
+.jv-md-preview[data-clipped] { mask-image: linear-gradient(black calc(100% - var(--jv-line)), transparent); }
+.jv-md { display: flow-root; font-size: 12px; line-height: var(--jv-line); color: var(--dim); }
 .jv-md p { margin: 0 0 6px; }
 .jv-md p:last-child { margin-bottom: 0; }
 .jv-md ul, .jv-md ol { margin: 2px 0 6px; padding-left: 18px; }
