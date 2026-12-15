@@ -481,6 +481,35 @@ describe('grants', () => {
     expect(await posts('ci', { sub: 'agent' }, AUDIENCE)).toBe(401)
   })
 
+  it("matches a token by every audience it's made out to, each once, so a grant that takes a channel from one of them holds", async () => {
+    const { person, as } = await setUp()
+    const made = (audience: string) => ({ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience })
+    const posts = async (channel: string, audience: string | string[]) =>
+      (await (await as(oidcToken({ sub: 'agent' }, OIDC_ISS, audience)))('POST', '/messages', { channel, text: 'run' })).status
+    await person('POST', '/grants', { principals: [made('api://board')], can: { 'ops/': ['post'] } })
+    await person('POST', '/grants', { principals: [made('api://audit')], can: { 'ops/secret': [] } })
+    expect(await posts('ops/secret', 'api://board')).toBe(201)
+    expect(await posts('ops/secret', ['api://board', 'api://audit'])).toBe(403)
+    // However many times it names the first, the second still counts.
+    expect(await posts('ops/secret', [...Array.from({ length: 16 }, () => 'api://board'), 'api://audit'])).toBe(403)
+    // Made out to more audiences than a caller holds, it's refused, never cut short, whether grants name them or not.
+    const many = Array.from({ length: 17 }, (_, index) => `api://team-${index}`)
+    await person('POST', '/grants', { principals: [made(many[0]!)], can: { 'ci/': ['post'] } })
+    expect(await posts('ci', many.slice(0, 16))).toBe(201)
+    expect(await posts('ci', many)).toBe(401)
+  })
+
+  it("holds a token to a grant made for another of its audiences after the board first verified it", async () => {
+    const { person, as } = await setUp()
+    const made = (audience: string) => ({ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience })
+    await person('POST', '/grants', { principals: [made('api://board')], can: { 'ops/': ['post'] } })
+    const call = await as(oidcToken({ sub: 'agent' }, OIDC_ISS, ['api://board', 'api://audit']))
+    const posts = async () => (await call('POST', '/messages', { channel: 'ops/secret', text: 'run' })).status
+    expect(await posts()).toBe(201)
+    await person('POST', '/grants', { principals: [made('api://audit')], can: { 'ops/secret': [] } })
+    expect(await posts()).toBe(403)
+  })
+
   it("keeps an issuer's principal with an audience apart from the one without: each is removed and explained as itself", async () => {
     const { person } = await setUp()
     const named = { kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience: 'api://board' }

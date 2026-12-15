@@ -198,10 +198,13 @@ more specific pattern decides first.
   to it, and such a token fits only the principals that name its audience:
   the issuer's other grants don't let it in, and take nothing from it
   either. To keep it out of a channel, name its audience on the grant that
-  does. A token made out to the board's URL fits the principal as it would
-  without one. Nothing but the audience keeps a token from being replayed,
-  so name one that's this board's alone, such as an app registration made
-  for it: a service that shares it receives tokens the board takes.
+  does. A token made out to several audiences fits the principals that name
+  any of them, so a grant that takes a channel from one of them holds, and
+  one made out to more than 16 is refused (401). A token made out to the
+  board's URL fits the principal as it would without one. Nothing but the
+  audience keeps a token from being replayed, so name one that's this
+  board's alone, such as an app registration made for it: a service that
+  shares it receives tokens the board takes.
 - **The same principals again are another grant.** Change one by its ID:
   `updateGrant(id, { add, remove, can })` adds principals, removes them by who
   they are (a project whatever its environments), and replaces its `can`.
