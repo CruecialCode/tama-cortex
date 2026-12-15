@@ -799,3 +799,39 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .mirror-panel .hint.refused { color: var(--red); }
 .mirror-command { align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 10px; background: var(--shade); }
 .mirror-command code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+
+/* --- opt-in projected thread sections --- */
+.thread-facts.projected { grid-template-columns: minmax(44px, max-content) minmax(0, 1fr); }
+.structured-section { margin-top: 2px; }
+.structured-section-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--muted);
+  text-align: left;
+  font-size: 12px;
+}
+button.structured-section-head:hover { background: var(--shade); color: var(--bright); }
+.structured-section-head svg { flex-shrink: 0; }
+.structured-section-head .spacer { flex: 1; }
+.structured-section-label { color: var(--dim); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.structured-section-token { font-size: 11px; flex-shrink: 0; white-space: nowrap; }
+.structured-section-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.structured-section-meta { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; white-space: nowrap; }
+.structured-status.tone-ok { color: var(--muted); }
+.structured-status.tone-warn { color: var(--bright); font-weight: 500; }
+.structured-status.tone-bad { color: var(--red); font-weight: 600; }
+.structured-status.tone-plain { color: var(--muted); }
+.structured-notes-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 20px 6px 56px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.structured-notes-toggle:hover { color: var(--bright); }
