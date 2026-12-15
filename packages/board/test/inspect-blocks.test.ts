@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { BlockCard } from '../inspector/blocks.tsx'
-import { escapedString, formatString, inlineParts, isCollapsibleToken, jsonCopyText, readableStringParts, shortToken, structuredString, tokenParts } from '../inspector/json-value.ts'
+import { escapedString, formatString, inlineParts, isCollapsibleToken, jsonCopyText, looksLikeMarkdown, readableStringParts, shortToken, structuredString, tokenParts } from '../inspector/json-value.ts'
 
 function card(data: Record<string, unknown>, collapsedByDefault = false) {
   const block = { schema: 'example.run', version: 1, data }
@@ -85,6 +85,24 @@ describe('strings in a block', () => {
     expect(html).toMatch(/aria-pressed="false">escaped</)
     expect(html).toContain('>CR<')
     expect(html).toContain('aria-label="Copy string"')
+  })
+
+  it('offers opt-in markdown mode for multi-line markdown strings while defaulting to text', () => {
+    const md = 'Review notes:\n- **bold** item with `code`'
+    expect(looksLikeMarkdown(md)).toBe(true)
+    expect(looksLikeMarkdown('single line **bold**')).toBe(false)
+    expect(looksLikeMarkdown('plain\nmultiline\nlog')).toBe(false)
+
+    const optIn = card({ notes: md })
+    expect(optIn).toMatch(/aria-pressed="true">text</)
+    expect(optIn).toMatch(/aria-pressed="false">markdown</)
+    expect(optIn).toMatch(/aria-pressed="false">escaped</)
+    expect(optIn).toContain('jv-str-box')
+
+    // Adversarial unclosed brackets/delimiters stay strictly linear and fast
+    expect(looksLikeMarkdown(`\n${'['.repeat(50_000)}`)).toBe(false)
+    expect(looksLikeMarkdown(`${'*'.repeat(50_000)}\n`)).toBe(false)
+    expect(looksLikeMarkdown(`See [docs](https://example.com)\nline 2`)).toBe(true)
   })
 })
 

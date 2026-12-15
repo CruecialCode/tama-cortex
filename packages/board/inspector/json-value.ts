@@ -38,6 +38,36 @@ const LITERAL_RE = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d
 /** Format a bare string, quoting it only when it would read as another JSON literal or empty. */
 export const formatString = (value: string): string => (!value || LITERAL_RE.test(value) ? JSON.stringify(value) : value)
 
+/**
+ * True when a multi-line string contains common Markdown constructs (opt-in `markdown` tab).
+ * Strictly linear-time and bounded to a 2 KiB prefix so adversarial inputs cannot stall render.
+ */
+export function looksLikeMarkdown(value: string): boolean {
+  if (value.length < 12 || value.length > 100_000) return false
+  const sample = value.length > 2048 ? value.slice(0, 2048) : value
+  if (!sample.includes('\n')) return false
+  for (const line of sample.split('\n')) {
+    const s = line.trimStart()
+    if (!s) continue
+    if (/^(?:#{1,6} |[-*+] |\d+\. |```|> )/.test(s)) return true
+    if (hasDelimitedPair(s, '**') || hasDelimitedPair(s, '`')) return true
+    const linkMid = s.indexOf('](http')
+    if (linkMid > 1) {
+      const open = s.lastIndexOf('[', linkMid - 1)
+      const close = s.indexOf(')', linkMid + 6)
+      if (open !== -1 && close > linkMid + 6) return true
+    }
+  }
+  return false
+}
+
+function hasDelimitedPair(line: string, delim: string): boolean {
+  const first = line.indexOf(delim)
+  if (first === -1) return false
+  const second = line.indexOf(delim, first + delim.length)
+  return second > first + delim.length
+}
+
 const sigDigits = (s: string) => s.split(/[eE]/, 1)[0]!.replace(/[-.]/g, '').replace(/^0+|0+$/g, '')
 
 function hasLossyNumber(text: string): boolean {
