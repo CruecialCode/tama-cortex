@@ -967,8 +967,8 @@ included, and where it couldn't keep it the rename is refused with 409
 change in it: see
 [how grants combine](../01-board/09-access.md#how-grants-combine). Follows,
 watchers, sync, and schedules that start threads name a path and stay where
-they are. A feed says `channel.renamed` on `local()`, and shows each post from
-before it in the channel it's in now.
+they are. A feed read with `all` and no filters says `channel.renamed`, and a
+feed shows each post from before it in the channel it's in now.
 
 `{ private: true }` closes it to everyone but you, with the grant methods
 alone: a grant letting you in at `<path>/`, then one closing `<path>/` to

@@ -519,6 +519,12 @@ function fakeBoard(shared: Shared, boardId: string) {
   /** The name of the channel a change is in, which every event of a feed says. */
   const channelNameOf = (change: Change) => channels.find((channel) => channel.id === change.channelId)?.name ?? ''
 
+  /** Whether a read shows a change of a channel it reads: a rename says two names, and goes to a caller that reads the channel under both. */
+  const showsTo = (actor: Actor, change: Change) => {
+    const { from, to } = (change.type === 'channel.renamed' ? change.name : {}) as { from?: string; to?: string }
+    return from === undefined || to === undefined || (mayIn(actor, 'read', from) && mayIn(actor, 'read', to))
+  }
+
   /** A change as a read of a feed answers it: under its own cursor, with its message as it is now when asked for. */
   function changeShown(url: URL, change: Change, cursor: string) {
     const message = url.searchParams.get('include') === 'message' && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
@@ -549,7 +555,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
     const within = (change: Change) => {
       const name = channels.find((channel) => channel.id === change.channelId)?.name ?? ''
-      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string)
+      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string) && showsTo(actor, change)
     }
     if (last !== null) {
       const start = Math.max(expiredLog, log.length - FEED_LOOKBACK)
@@ -2954,7 +2960,10 @@ function fakeBoard(shared: Shared, boardId: string) {
       // Its grants' lines for it go with the name, in the same write, or the rename is refused.
       const others = channels.filter((c) => c.id !== channel.id)
       access.renamed(channel.name, name, { from: others.some((c) => c.name.startsWith(`${channel.name}/`)), to: others.some((c) => c.name.startsWith(`${name}/`)) })
+      const from = channel.name
       channel.name = name
+      // Its feed says the rename, with the write: an event about the channel alone, by whoever renamed it.
+      emit(channel.id, { type: 'channel.renamed', name: { from, to: name } }, actor)
       return { channel }
     }
     if (version === 1 && (rest === '/me/inbox' || rest.startsWith('/me/inbox/'))) return inboxRoute(method, rest, url, body, actor, signal)
@@ -3223,7 +3232,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       const kept = expired.get(channelId) ?? 0
       if (last !== null) {
         const start = Math.max(kept, feed().length - last)
-        return { events: feed().slice(start).map((change, i) => changeShown(url, change, cursorAt(channelId, start + i + 1))), cursor: cursorAt(channelId, feed().length), caughtUp: true }
+        return { events: feed().slice(start).flatMap((change, i) => (showsTo(actor, change) ? [changeShown(url, change, cursorAt(channelId, start + i + 1))] : [])), cursor: cursorAt(channelId, feed().length), caughtUp: true }
       }
       const cursor = url.searchParams.get('cursor')
       if (cursor !== null && url.searchParams.get('from') !== null) throw new Refused(400, 'invalid_cursor')
@@ -3233,13 +3242,13 @@ function fakeBoard(shared: Shared, boardId: string) {
       const until = Date.now() + Math.min(Number(url.searchParams.get('wait') ?? 0), 25) * 1000
       while (feed().length === from && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10))
       const include = url.searchParams.get('include') === 'message'
-      const events = feed()
-        .slice(from, from + 48)
-        .map((change, i) => {
-          const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
-          return { ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }
-        })
-      return { events, cursor: cursorAt(channelId, from + events.length), caughtUp: from + events.length >= feed().length }
+      const taken = feed().slice(from, from + 48)
+      const events = taken.flatMap((change, i) => {
+        if (!showsTo(actor, change)) return []
+        const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
+        return [{ ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }]
+      })
+      return { events, cursor: cursorAt(channelId, from + taken.length), caughtUp: from + taken.length >= feed().length }
     }
     if ((found = /^\/threads\/([^/]+)$/.exec(rest)) && method === 'GET') {
       const thread = threadAt(found[1]!)

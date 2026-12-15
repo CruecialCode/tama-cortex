@@ -18,7 +18,7 @@ import { badRequest, duplicateId, HttpError, json, notFound } from './errors.ts'
 import { carried } from './carried.ts'
 import { deployedOnVercel, registrant, wakePath, type WakeAt } from './registrant.ts'
 import { METHODS } from './routing.ts'
-import { compileWatcher } from './watch-spec.ts'
+import { compileWatcher, hasCriteria } from './watch-spec.ts'
 import { tailWatchers } from './tails.ts'
 import { canonicalWatchers, type SyncEntrySpec, type WatcherSpec } from './watchers-hash.ts'
 import { waitUntil } from './wait-until.ts'
@@ -197,6 +197,8 @@ type ApiChange = {
   binding?: { target: string; targetKind: 'channel' | 'thread'; cause: 'config' | 'request'; projectId?: string }
   /** On a task's change (`task.made`, `task.claimed`, …): the task right after it. */
   task?: ApiTask
+  /** On a channel's rename (`channel.renamed`), which is about no message: the name it had and the one it took. */
+  name?: { from: string; to: string }
 }
 /**
  * Who these credentials are, as the API says: `can`, what they may do in each channel pattern, in
@@ -3148,7 +3150,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     return { threads: await summaries(who, listed, signal), cursor: cursorOf({ t: newest, feeds }) }
   }
 
-  /** A change in the API's feed as a board event, with the message as it is now. Null for what's neither a message's nor a task's. */
+  /** A change in the API's feed as a board event, with the message as it is now. Null for what's no message's, task's, or channel's rename. */
   async function eventOf(
     who: Who,
     change: ApiChange,
@@ -3160,6 +3162,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     threads: (id: string) => Promise<ApiThread> = threadReader(who),
   ): Promise<BoardEventView | null> {
     if (change.type.startsWith('task.')) return taskEventOf(who, change, channel, cursor, filters, narrow, given)
+    if (change.type === 'channel.renamed') return renamedOf(who, change, cursor, filters)
     if (!change.messageId || !change.type.startsWith('message.')) return null
     let found =
       given ??
@@ -3210,6 +3213,16 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         return null
     }
     return boardEvent(who, change, cursor, type, payload, message)
+  }
+
+  /**
+   * A channel's rename as a board's feed says it: about no message, so with `all`, to a read with no filters. The API
+   * answers one only to a caller that reads the channel under both of its names.
+   */
+  async function renamedOf(who: Who, change: ApiChange, cursor: string, filters: Filters & { all?: boolean | undefined }): Promise<BoardEventView | null> {
+    if (!change.name || !filters.all || hasCriteria(filters)) return null
+    const { from, to } = change.name
+    return { cursor, type: 'channel.renamed', createdAt: iso(change.createdAt), payload: { from, to, by: authorOf(change.actor) }, actor: await nameOf(who, change.actor) } as BoardEventView
   }
 
   const boardEvent = async (who: Who, change: ApiChange, cursor: string, type: BoardEventView['type'], payload: Record<string, unknown>, message: MessageView) =>
