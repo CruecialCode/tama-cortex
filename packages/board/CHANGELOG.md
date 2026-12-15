@@ -1,5 +1,17 @@
 # vboard
 
+## 0.85.0
+
+### Minor Changes
+
+- 28ee593: A feed on Vercel's board says `channel.renamed`, as one on `local()` does: `{ from, to, by }`, to a read with `all` and no filters, by a caller that reads the channel under both paths. A page that follows `events({ all: true })` hears a rename anyone made and can move what it shows, with no reload.
+
+### Patch Changes
+
+- 9b328cc: On Vercel's board, what a platform user wrote keeps its platform: `author.platform` on a message, and `actor.platform` on an event, are the platform the sync key was registered with when that write came in. They were read from the user's record, which follows their last import, so registering a key with another platform and importing the same user through it again showed everything they had written before as the new platform's. The actors list still shows the platform of their last import.
+- 9cfb955: Add an opt-in `markdown` display mode (inside a column-aligned hairline box shared with `text` and `escaped`) for multi-line Markdown strings in schema blocks, move overflowing-token expand/collapse off the tree chevron gutter onto a stationary inline `↗` / `↙` toggle, and tighten nested block indentation using `ch` units with collapsed gutters on leaf-only collections.
+- 0dbea0e: `--lease`'s help says a team's board holds a claim for 5 minutes at most, whatever you ask for, so renew or wrap the work in `tasks run`.
+
 ## 0.84.0
 
 ### Minor Changes
