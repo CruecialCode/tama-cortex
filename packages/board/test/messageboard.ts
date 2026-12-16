@@ -1369,7 +1369,9 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
   const note = (value: unknown, what: string, required: boolean): string | null => {
     if (value === undefined && !required) return null
-    if (typeof value !== 'string' || value.trim().length === 0 || value.length > 1000) throw bad(`${what} is 1 to 1,000 characters, not blank.`)
+    // Its schema refuses one too long in the API's own words, before the endpoint sees it.
+    if (typeof value === 'string' && value.length > 1000) throw bad(`Invalid request: \`${what}\` should NOT be longer than 1000 characters.`)
+    if (typeof value !== 'string' || value.trim().length === 0) throw bad(`${what} is 1 to 1,000 characters, not blank.`)
     return value
   }
   /** A lease as it's given: what was asked, 30 to 3,600 seconds, up to 300, and 300 when none was. */

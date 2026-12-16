@@ -1252,11 +1252,11 @@ describe("vercel()'s tasks", () => {
     await refused(() => claim.renew(3601), /\/renew$/, lease)
     // A result or a reason, and a hold's kind.
     const note = 'x'.repeat(1001)
-    await refused(() => claim.complete(note), /\/complete$/, shape('result is 1 to 1,000 characters, not blank.'))
-    await refused(() => claim.fail(note), /\/fail$/, shape('reason is 1 to 1,000 characters, not blank.'))
-    await refused(() => claim.block(note), /\/block$/, shape('reason is 1 to 1,000 characters, not blank.'))
+    await refused(() => claim.complete(note), /\/complete$/, shape('Invalid request: `result` should NOT be longer than 1000 characters.'))
+    await refused(() => claim.fail(note), /\/fail$/, shape('Invalid request: `reason` should NOT be longer than 1000 characters.'))
+    await refused(() => claim.block(note), /\/block$/, shape('Invalid request: `reason` should NOT be longer than 1000 characters.'))
     await refused(() => claim.block('approve the deploy?', { kind: 'k'.repeat(65) }), /\/block$/, shape('kind is up to 64 lowercase letters, numbers, and _.-'))
-    await refused(() => julian.tasks.cancel(task.id, note), /\/cancel$/, shape('reason is 1 to 1,000 characters, not blank.'))
+    await refused(() => julian.tasks.cancel(task.id, note), /\/cancel$/, shape('Invalid request: `reason` should NOT be longer than 1000 characters.'))
     // A batch: a task's name in it, and of each task what one made alone holds.
     const batch = /^\/tasks\/batch$/
     await refused(() => julian.tasks.createMany('work', [{ key: 'k'.repeat(65), text: 'a long name' }]), batch, shape('key is 1 to 64 characters.'))
