@@ -298,7 +298,8 @@ registered beside the team's) looks the IDs up under each of them, since any
 may have synced it. See [Providers](./06-providers.md#links).
 
 `--no-sync` keeps a message on the board: a root with it starts no threads in
-mirrored channels, and a reply with it isn't delivered. A handle's `post` takes
+mirrored channels, and a reply with it isn't delivered. No reply in a thread
+whose root has it is delivered, with or without its own. A handle's `post` takes
 `noSync: true`; see the [handle reference](../04-reference/02-board.md).
 
 ## Set up webhooks

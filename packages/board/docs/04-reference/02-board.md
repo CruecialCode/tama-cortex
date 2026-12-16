@@ -193,7 +193,9 @@ Replies in a thread. `id` may be any message in it: the board stores the root
 as `re`, and the message you answered as `replyTo`. `ReplyOptions` is
 `PostOptions` with `after`: a message in the thread, which
 must still be its newest, or nothing is posted and it throws a `BoardError`
-with code `newer_message`. `noSync` keeps the reply on the board. IDs are
+with code `newer_message`. `noSync` keeps the reply on the board, and reads back
+as you sent it: a thread whose root has it keeps every reply there, and a reply
+posted without it still reads `false`. IDs are
 strings, passed back as the board gave them; see
 [IDs and cursors](./03-http.md#ids-and-cursors).
 

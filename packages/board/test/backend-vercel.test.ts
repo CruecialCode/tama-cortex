@@ -226,6 +226,7 @@ describe('vercel()', () => {
       "sync: takes an edit of a long message in its sync's inbox, under the longest event ID the protocol allows, and refuses a longer one": 'skipped',
       'sync: hands a sync each message change as a match of its @sync watcher': 'skipped',
       'sync: keeps noSync on a post and a reply, so sync sends neither': 'passed',
+      "sync: says what a reply's author sent for its noSync, not what its thread does": 'passed',
     })
     // It leaves the grants as it found them.
     expect([...api.grants.keys()]).toEqual(['g1', 'g2', 'g3'])
@@ -4310,6 +4311,7 @@ describe('vercel()', () => {
       "takes an edit of a long message in its sync's inbox, under the longest event ID the protocol allows, and refuses a longer one": 'passed',
       'hands a sync each message change as a match of its @sync watcher': 'passed',
       'keeps noSync on a post and a reply, so sync sends neither': 'passed',
+      "says what a reply's author sent for its noSync, not what its thread does": 'passed',
       "refuses a caller narrowed with x-board-can sync's records: imports, receipts, and the inbox": 'passed',
     })
   }, 30_000)

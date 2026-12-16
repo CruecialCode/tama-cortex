@@ -3949,6 +3949,19 @@ const CHECKS: Check[] = [
   },
   {
     group: 'sync',
+    name: "says what a reply's author sent for its noSync, not what its thread does",
+    run: async (ctx) => {
+      // A thread kept on the board keeps its replies there itself, so this one reaches no platform either.
+      const root = await post(ctx, 'conformance: a thread kept on the board')
+      const plain = await ctx.board.reply(root.id, { text: 'conformance: a reply that sets no noSync' })
+      ctx.posted.push(plain.id)
+      same(plain.noSync, false, "the noSync of a reply posted without it, in a thread kept on the board")
+      const thread = await ctx.board.thread(root.id)
+      same(thread.replies.find((m) => m.id === plain.id)?.noSync, false, "that reply's noSync, read back")
+    },
+  },
+  {
+    group: 'sync',
     name: "refuses a caller narrowed with x-board-can sync's records: imports, receipts, and the inbox",
     run: async (ctx) => {
       if (!ctx.withCan) return NO_CAN

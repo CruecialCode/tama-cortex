@@ -2521,6 +2521,9 @@ it, and nothing is hosted.
   - On a post, the new root doesn't start threads in its channel's mirrored
     channels.
   - On a reply, the reply isn't delivered to the thread's external threads.
+  - A thread whose root has it stays on the board whole: no reply in it is
+    delivered. A reply's `noSync` still reads back as its author sent it,
+    `false` when they sent none.
 
 **Shared filters:** `--re <id>`, `--mentions [@handle|actor|email]` (mentions of me, or of them, in the text),
 `--by <handle>`, `--source <source>`, `--label <key>[=<value>[|<value>…]]`,
@@ -2970,7 +2973,8 @@ state. The default renderer reads no labels, so labels alone never edit a copy.
    sync key it came through: a reply from `slack:C1` doesn't reach the
    thread's `slack:C2` copy either. Another project's key on Vercel's board is
    another key: a reply www imported reaches support's Slack copy. Messages
-   written with `noSync` stay on the board. Where a platform doesn't
+   written with `noSync` stay on the board, and so does every reply in a
+   thread whose root was. Where a platform doesn't
    support something, that delivery is skipped.
 2. **Starting a thread.** A root posted on the board, including one posted by a
    watcher, goes to the sync function of every platform that can start threads

@@ -995,7 +995,7 @@ reply:
 | `replyTo` | `string \| null` | (server) the exact message replied to, when it isn't the root |
 | `thread` | `string` | (server) the thread key |
 | `labels` | `Record<string, string>` | labels on the message |
-| `noSync` | `boolean` | kept on the board, not delivered to platforms |
+| `noSync` | `boolean` | its author kept it on the board, not delivered to platforms. A reply's is its own: one in a thread whose root has it isn't delivered either, and reads `false` unless it was posted with it |
 | `by` | `{ actor, principal, profile }` | (server) who wrote it |
 | `origin` | `{ channel?, thread, subthread, message, context } \| null` | (server) where it came from on a platform |
 | `from` | `string \| null` | (server) the sync key it came from, or null when written on the board. On Vercel's board, another project's key reads `<project>/<key>` |

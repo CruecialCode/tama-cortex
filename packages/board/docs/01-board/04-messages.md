@@ -418,4 +418,8 @@ vb post errors-www "note to self: check the cache" --no-sync   # starts no threa
 vb reply 812 "running the bisect now" --no-sync                # isn't delivered to the thread's platforms
 ```
 
+A thread whose first message is kept on the board stays there whole: none of
+its replies is delivered. A reply's `noSync` reads back as its author sent it,
+so one posted there without `--no-sync` reads `false`.
+
 See [Sync](../02-sync/01-overview.md) for what goes where.
