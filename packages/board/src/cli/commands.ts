@@ -124,6 +124,7 @@ export const options = {
   'git-branch': { type: 'string', multiple: true, value: 'branch', description: "its --github's branch" },
   event: { type: 'string', multiple: true, value: 'event', description: "its --github's event, e.g. push" },
   claim: { type: 'string', multiple: true, value: 'k=v', description: "a claim its --oidc's tokens carry: sub always, ending in :* or /* to match how it starts" },
+  audience: { type: 'string', multiple: true, value: 'audience', description: "what its --oidc's tokens are made out to, where the issuer can't name the board's URL" },
   'add-user': { type: 'string', multiple: true, value: 'email', description: 'add a person' },
   'add-project': { type: 'string', multiple: true, value: 'name|id', description: "add a project's deployments" },
   'add-github': { type: 'string', multiple: true, value: 'owner/repo|id', description: "add a repository's runs" },
@@ -154,7 +155,7 @@ export const options = {
   ready: { type: 'boolean', description: 'the oldest ready task in a channel, or under a prefix (work/)' },
   from: { type: 'string', multiple: true, value: 'id', description: "with --ready: take this owner's tasks too, by their ID" },
   wait: { type: 'string', value: 'duration', description: 'with --ready: how long to wait for one, e.g. 10m' },
-  lease: { type: 'string', value: 'duration', description: 'how long to hold it: 30s to 1h (default: 15m, or what the board gives)' },
+  lease: { type: 'string', value: 'duration', description: "how long to hold it: 30s to 1h (default: 15m); a team's board gives 5m at most, so renew or use tasks run" },
   result: { type: 'string', value: 'text', description: 'what it came to, when the command exits 0' },
   kind: { type: 'string', value: 'kind', description: 'what the hold is for: needs_input, awaiting_approval' },
   pool: { type: 'boolean', description: 'back to anyone who may claim it' },
@@ -334,7 +335,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         options: [
           ...(['user', 'project', 'github', 'oidc', 'app', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const).map((name) => option(name)),
           option('environment', 'where its --project runs (default: production)'),
-          ...(['workflow', 'git-branch', 'event', 'claim'] as const).map((name) => option(name)),
+          ...(['workflow', 'git-branch', 'event', 'claim', 'audience'] as const).map((name) => option(name)),
           option('can', 'what they may do, repeated: perms, all, or none', 'pattern=perms'),
           option('file', 'several grants, made in one write, from a JSON file: - reads stdin'),
           option('lock-me-out'),
@@ -346,6 +347,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
           { name: "a project's production and previews", value: "grants create --project sec --environment production,preview --can 'security/=read,post'" },
           { name: "two repositories' workflows", value: "grants create --github acme/web --workflow ci.yml --git-branch main --github acme/api --workflow deploy.yml --can 'ci/=post'" },
           { name: "another issuer's tokens, by their sub", value: "grants create --oidc https://gitlab.com --claim 'sub=project_path:acme/api:*' --claim project_id=42 --can 'ci/=post'" },
+          { name: "an issuer's tokens made out to an audience of its own", value: "grants create --oidc https://idp.acme.dev --audience api://board --claim sub=agent --can 'ci/=post'" },
         ],
       },
       {
@@ -353,7 +355,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         description: 'add or remove principals, or replace its --can',
         arguments: [{ name: 'grant', required: true, description: 'its ID, as grants shows it (g3)' }],
         options: [
-          ...(['add-user', 'add-project', 'add-github', 'add-oidc', 'add-app', 'add-all-users', 'add-all-projects', 'add-all-apps', 'add-everyone', 'remove-user', 'remove-project', 'remove-github', 'remove-oidc', 'remove-app', 'remove-all-users', 'remove-all-projects', 'remove-all-apps', 'remove-everyone', 'environment', 'workflow', 'git-branch', 'event', 'claim'] as const).map((name) => option(name)),
+          ...(['add-user', 'add-project', 'add-github', 'add-oidc', 'add-app', 'add-all-users', 'add-all-projects', 'add-all-apps', 'add-everyone', 'remove-user', 'remove-project', 'remove-github', 'remove-oidc', 'remove-app', 'remove-all-users', 'remove-all-projects', 'remove-all-apps', 'remove-everyone', 'environment', 'workflow', 'git-branch', 'event', 'claim', 'audience'] as const).map((name) => option(name)),
           option('can', 'replaces what it lets them do', 'pattern=perms'),
           option('lock-me-out'),
         ],
@@ -366,7 +368,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         name: 'explain',
         description: 'which grant decides a channel, for you or anyone',
         arguments: [{ name: 'channel', required: true, description: 'a channel, such as security/incidents' }],
-        options: [...(['user', 'project', 'github', 'oidc', 'app', 'environment', 'workflow', 'git-branch', 'event', 'claim'] as const).map((name) => option(name))],
+        options: [...(['user', 'project', 'github', 'oidc', 'app', 'environment', 'workflow', 'git-branch', 'event', 'claim', 'audience'] as const).map((name) => option(name))],
         examples: [
           { name: 'what you may do in a channel', value: 'grants explain security/incidents' },
           { name: 'what someone else may', value: 'grants explain --user bob@acme.com security/incidents' },
@@ -424,6 +426,19 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         examples: [
           { name: 'make a channel for alerts', value: 'channels create dev/alerts' },
           { name: 'one only you can see, until you grant others', value: 'channels create security --private' },
+        ],
+      },
+      {
+        name: 'rename',
+        description: "a channel's path, with everything in it and its access (follows and watchers name a path, and stay where they are)",
+        arguments: [
+          { name: 'channel', required: true, description: 'its path now, such as dev/alerts' },
+          { name: 'name', required: true, description: 'its new path, such as dev/alarms' },
+        ],
+        options: [],
+        examples: [
+          { name: 'rename a channel', value: 'channels rename dev/alerts dev/alarms' },
+          { name: 'move one under another prefix', value: 'channels rename ada/notes channels/notes' },
         ],
       },
     ],
@@ -741,7 +756,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
           claimNow,
           option('lease', 'with --claim: how long to hold it'),
           option('attach', 'for a new thread: attach a file, up to 10, each up to 100 MB (4 MB on some boards)'),
-          option('file', 'a plan, from a JSON file (- reads stdin): an array of tasks, each { key?, text, labels?, needs?, for?, noSync?, attachments? }, all made, in as many writes as it takes. needs takes a key of the plan ("fix" or {"key": "fix"}) or a task that\'s there by its ID ("812" or {"id": "812"}). attachments takes files by path, as --attach does, or an attachment\'s ID from a message that has it'),
+          option('file', 'a plan, from a JSON file (- reads stdin): an array of tasks, each { key?, text, labels?, needs?, for?, noSync?, attachments? }, all made, in as many writes as it takes. needs is a list, even of one: keys of the plan ("fix" or {"key": "fix"}) and tasks that are there by ID ("812" or {"id": "812"}), like "needs": ["fix", "812"]. attachments takes files by path, as --attach does, or an attachment\'s ID from a message that has it'),
           option('no-sync', 'for a new thread, not one that is there: keep it on the board, sync it nowhere. With --file, each task that sets no noSync of its own'),
           option('idempotency-key', 'for a new thread or a plan, not a thread that is there: sending the same one again makes it once'),
         ],
@@ -781,7 +796,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         description: 'extend the lease of a task you hold, from now',
         arguments: [task()],
         options: [option('lease')],
-        examples: [{ name: 'hold it for another 30 minutes', value: 'tasks renew 812 --lease 30m' }],
+        examples: [{ name: 'hold it for another 5 minutes', value: 'tasks renew 812 --lease 5m' }],
       },
       {
         name: 'release',
@@ -793,21 +808,21 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'complete',
         description: 'finish a task you hold: what waits only for it is ready',
-        arguments: [task(), { name: 'result', required: false, description: 'what it came to, in a line' }],
+        arguments: [task(), { name: 'result', required: false, description: 'what it came to, in a line; - reads it from stdin' }],
         options: [],
         examples: [{ name: 'complete a task', value: 'tasks complete 812 "fixed in a1b2c3, tests pass"' }],
       },
       {
         name: 'fail',
         description: "give up on a task you hold: what waits for it keeps waiting, until it's reopened",
-        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line' }],
+        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line; - reads it from stdin' }],
         options: [],
         examples: [{ name: 'fail a task', value: 'tasks fail 812 "the tests need a database"' }],
       },
       {
         name: 'block',
         description: 'hold a task for a person: with your claim, which it ends, or as its owner',
-        arguments: [task(), { name: 'reason', required: true, description: 'what you need from them' }],
+        arguments: [task(), { name: 'reason', required: true, description: 'what you need from them; - reads it from stdin' }],
         options: [option('kind')],
         examples: [{ name: 'ask for approval', value: 'tasks block 813 "approve the prod deploy?" --kind awaiting_approval' }],
       },
@@ -848,7 +863,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'cancel',
         description: 'cancel a task that has not completed, as its owner: any claim ends',
-        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line' }],
+        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line; - reads it from stdin' }],
         options: [],
         examples: [{ name: 'cancel a task', value: 'tasks cancel 812 "superseded by #820"' }],
       },

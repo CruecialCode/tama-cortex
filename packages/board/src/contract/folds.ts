@@ -2,7 +2,7 @@
 // them to A2, and anything else (a store's tables, a handle) folds with them directly.
 import { canonicalEmoji } from './emoji.ts'
 import { own, setOwn } from './own.ts'
-import { actorKind, TASK_LABEL, type ActorKind, type Attachment, type Author, type Labels, type TaskState } from './schemas.ts'
+import { actorKind, authorView, TASK_LABEL, type ActorKind, type Attachment, type Author, type Labels, type TaskState } from './schemas.ts'
 import type { BoardEvent } from './events.ts'
 import { externalMessageKey, isThreadTarget, type Link, type Origin } from './external.ts'
 import { actorAbove, actorParts, type Via } from './profiles.ts'
@@ -24,8 +24,18 @@ export type Task = {
   by: string
   /** The one actor that claims it, or null when anyone who may does. */
   for: string | null
+  /**
+   * Who set who it's for: whoever made it, for an actor or for anyone, or assigned it or put it back
+   * for anyone since. `at` is its message's version as of the last change folded with this kept, so it
+   * says who only while that is the message's version: a board from before tasks kept this changes the
+   * message and leaves this as it was, which then names no one, whoever the task is for by then. Views
+   * show the author alone, as `assignedBy`.
+   */
+  assigner?: SetBy
   /** The tasks it waits for, by their roots' IDs. */
   needs: number[]
+  /** Who set what it waits for: whoever made it with needs, or replaced them since. Kept as `assigner` is, and shown as `needsBy`. */
+  needsSetter?: SetBy
   /** How many times it's been claimed: a claim's writes carry the epoch it was made at. */
   epoch: number
   /** Who holds it, until when. `token` is the SHA-256 of the claim's secret, hex. */
@@ -94,9 +104,18 @@ export function foldMessages(
   state: MessagesState,
   event: BoardEvent,
 ): MessagesState {
+  // A rename changes no message: each one in the channel says its new path, at the version it had.
+  if (event.type === 'channel.renamed') {
+    for (const message of Object.values(state.byId)) if (message.channel === event.payload.from) message.channel = event.payload.to
+    return state
+  }
   // Each change to a message is its newest version, so of two views of it, the later is newer.
   const changed = foldMessage(state, event)
-  if (changed) changed.version = event.index
+  if (changed) {
+    // Who set what its task has stays true across a change folded here, and not across one that wasn't.
+    if (changed.task) keepWho(changed.task, changed.version, event.index)
+    changed.version = event.index
+  }
   // Only what an edit's `revision` checks: its text, and whether it's there.
   if (changed && (event.type === 'message.posted' || event.type === 'message.edited' || event.type === 'message.deleted')) changed.revision = event.index
   return state
@@ -109,7 +128,8 @@ function foldMessage(state: MessagesState, event: BoardEvent): Message | undefin
       const { payload } = event
       const message: Message = {
         id: event.index,
-        channel: payload.channel,
+        // A reply is in its root's channel: one written as that channel was renamed names its old path.
+        channel: (payload.re === null ? undefined : state.byId[payload.re]?.channel) ?? payload.channel,
         text: payload.text,
         re: payload.re,
         replyTo: payload.replyTo,
@@ -209,6 +229,8 @@ function foldMessage(state: MessagesState, event: BoardEvent): Message | undefin
       if (!message || message.deleted || message.re !== null || message.task) return undefined
       const { needs, by } = event.payload
       message.task = { state: needs.length > 0 ? 'waiting' : 'ready', owner: by.principal, by: by.actor, for: event.payload.for, needs: [...needs], epoch: 0, claim: null, blocked: null, result: null, reason: null }
+      assignedNow(message.task, by, event.index)
+      needsSetNow(message.task, by, event.index)
       return labeled(message)
     }
     case 'task.assigned':
@@ -239,7 +261,42 @@ function labeled(message: Message): Message {
   return message
 }
 
+/** Who set something a task has, and the version of its message that was true at. */
+type SetBy = { author: Author; at: number }
+
 type TaskEvent = Extract<BoardEvent, { type: `task.${string}` }>
+
+/** Keeps who just set `task.for`, in the event at `index`: to an actor, or to no one, for a task that's now for anyone. */
+function assignedNow(task: Task, by: Author, index: number): void {
+  task.assigner = { author: authorView(by), at: index }
+}
+
+/** Keeps who just set `task.needs`, in the event at `index`: no one, for a task that now waits for nothing. */
+function needsSetNow(task: Task, by: Author, index: number): void {
+  if (task.needs.length === 0) delete task.needsSetter
+  else task.needsSetter = { author: authorView(by), at: index }
+}
+
+/**
+ * Carries who assigned a task and who had it wait over the change at `index`, to a message that was at
+ * version `before`. One that wasn't true at `before` stays behind, true at no version to come: a fold
+ * from before tasks kept them changed the message since, and maybe what they set.
+ */
+function keepWho(task: Task, before: number | undefined, index: number): void {
+  for (const set of [task.assigner, task.needsSetter]) if (set !== undefined && set.at === before) set.at = index
+}
+
+/** Who set who `task` is for, an actor or anyone, on a message at `version`, or null: nothing says who did. */
+export function assignedBy(task: Task, version: number | undefined): Author | null {
+  const set = task.assigner
+  return set !== undefined && set.at === version ? set.author : null
+}
+
+/** Who set what `task` waits for, on a message at `version`, or null: it waits for nothing, or nothing says who did. */
+export function needsBy(task: Task, version: number | undefined): Author | null {
+  const set = task.needsSetter
+  return task.needs.length > 0 && set !== undefined && set.at === version ? set.author : null
+}
 
 /** Whether a claim's write is by the claim that holds the task: the same epoch, while it's claimed. */
 const holds = (task: Task, epoch: number) => task.state === 'claimed' && task.epoch === epoch
@@ -254,12 +311,14 @@ function foldTask(task: Task, event: Exclude<TaskEvent, { type: 'task.created' }
     case 'task.assigned':
       if (task.for === event.payload.for) return false
       task.for = event.payload.for
+      assignedNow(task, event.payload.by, event.index)
       return true
     case 'task.needs_changed':
       // What it waits for changes while no one holds it and it isn't finished. It waits again when it waits for
       // any task: `task.ready` follows at once when they've all completed. One held for a person stays held.
       if (task.state !== 'waiting' && task.state !== 'ready' && task.state !== 'blocked') return false
       task.needs = [...event.payload.needs]
+      needsSetNow(task, event.payload.by, event.index)
       if (task.state !== 'blocked') task.state = task.needs.length > 0 ? 'waiting' : 'ready'
       return true
     case 'task.ready':
@@ -331,7 +390,46 @@ export type Channel = {
   threads: number
 }
 
-export type ChannelsState = Record<string, Channel>
+export type ChannelsState = {
+  /** The board's channels, by the path each has now. */
+  byPath: Record<string, Channel>
+  /** Each path a channel was renamed from → where it went and at which event, oldest first. */
+  moved: Record<string, { to: string; index: number }[]>
+  /** The index of the newest rename, 0 before any. */
+  renamed: number
+}
+
+/**
+ * The path a channel has at event `until` (now, by default), that had `path` at event `at`: it
+ * follows each rename of it from there. A path is one channel's at a time, so the first rename of
+ * it after `at` is that channel's.
+ */
+export function pathNow(state: ChannelsState, path: string, at: number, until = Infinity): string {
+  for (let since = at; ; ) {
+    const from = since
+    const next = own(state.moved, path)?.find((move) => move.index > from && move.index < until)
+    if (!next) return path
+    path = next.to
+    since = next.index
+  }
+}
+
+/**
+ * The channel a post is in, by the path it had when the post was written: `at` is the post, and
+ * `state` holds every rename before it. A root's is the one it names. A reply's is its root's, by
+ * the path its writer read a moment before, and the channel may have been renamed in that moment.
+ * It was when the path was renamed away after the root was posted and no channel was renamed to it
+ * since: one made there since can't hold a root that old. The reply is where that channel went.
+ * (Two renames in that one moment, away from the path and another channel to it, count the reply
+ * for the wrong one here. The tables don't go by this: a reply's row has its root's channel.)
+ */
+export function channelOfPost(state: ChannelsState, channel: string, re: number | null, at = Infinity): string {
+  if (re === null) return channel
+  const left = own(state.moved, channel)?.findLast((move) => move.index < at)
+  if (!left || re > left.index) return channel
+  for (const moves of Object.values(state.moved)) if (moves.some((move) => move.to === channel && move.index > left.index && move.index < at)) return channel
+  return pathNow(state, left.to, left.index, at)
+}
 
 export type Actor = {
   id: string
@@ -430,6 +528,10 @@ const addTarget = (thread: SyncedThread, target: string) => {
 
 export function foldSync(state: SyncState, event: BoardEvent): SyncState {
   switch (event.type) {
+    case 'channel.renamed': {
+      for (const thread of Object.values(state.threads)) if (thread.channel === event.payload.from) thread.channel = event.payload.to
+      return state
+    }
     case 'message.posted': {
       const { payload } = event
       if (payload.re === null)

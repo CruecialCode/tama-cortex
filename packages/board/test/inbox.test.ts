@@ -619,6 +619,32 @@ describe('a task reaches an inbox', () => {
     expect((await tasks(claude)).map((item) => item.unreadTask)).toEqual(['assigned', 'assigned'])
   })
 
+  it("with a task that says whose word it was: who assigned it to the agent, and who set what a ready one waited for, its person or a teammate who manages its channel", async () => {
+    const { julian, ada, claude } = await people()
+    /** What an agent goes by: what the task did, who it's for now, and the principals that assigned it and had it wait. */
+    const told = async (thread: string) => {
+      const item = (await claude.inbox.items()).items.find((one) => one.thread === thread)
+      const task = item?.first.task
+      return { unreadTask: item?.unreadTask, for: task?.for, assignedBy: task?.assignedBy?.principal ?? null, needsBy: task?.needsBy?.principal ?? null }
+    }
+    // Its person's task, which a teammate assigns to it: it arrives as assigned, as one its person assigns does, and says she did.
+    const { task: review } = await julian.tasks.create('work', 'review the fix')
+    await ada.tasks.assign(review.id, CLAUDE)
+    expect(await told(review.id)).toEqual({ unreadTask: 'assigned', for: CLAUDE, assignedBy: 'vercel:user:u_ada', needsBy: null })
+    // One its person made for it, which she has wait for a task of hers and then completes: it arrives as ready, on her word.
+    const { task: ship } = await julian.tasks.create('work', { text: 'ship it', for: CLAUDE })
+    expect(await told(ship.id)).toEqual({ unreadTask: 'assigned', for: CLAUDE, assignedBy: JULIAN, needsBy: null })
+    const { task: errand } = await ada.tasks.create('work', 'an errand of hers')
+    await ada.tasks.needs(ship.id, [errand.id])
+    await (await ada.tasks.claim(errand.id)).complete()
+    expect(await told(ship.id)).toEqual({ unreadTask: 'ready', for: CLAUDE, assignedBy: JULIAN, needsBy: 'vercel:user:u_ada' })
+    // And one that waited on its person's word: ready, with nothing of hers in it.
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: deploy } = await julian.tasks.create('work', { text: 'deploy the fix', for: CLAUDE, needs: [fix.id] })
+    await (await ada.tasks.claim(fix.id)).complete()
+    expect(await told(deploy.id)).toEqual({ unreadTask: 'ready', for: CLAUDE, assignedBy: JULIAN, needsBy: JULIAN })
+  })
+
   it('not when the agent assigns it to itself: what a reader does adds nothing', async () => {
     const { julian, claude } = await people()
     await claude.tasks.create('work', { text: 'mine, by my own word', for: CLAUDE })
@@ -1616,6 +1642,94 @@ describe('what changes in an inbox', () => {
     const woke = await julian.inbox.poll({ after: cursor, wait: 10 })
     expect(woke.events).toMatchObject([{ type: 'inbox.item', item: { thread: root.id, snoozed: null } }])
   }, 15_000)
+})
+
+describe('an inbox when a channel is renamed', () => {
+  /** A board whose `acme/web` runs may do what `can` says and nothing else, with a run of it and Ada, who reads it all. */
+  async function partly(can: Record<string, ('read')[]>) {
+    const board = testBoard()
+    const { grant } = await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can })
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const run = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const { ada } = await people(board)
+    return { board, grant, run, ada, me: (await run.me()).actor }
+  }
+
+  it('keeps an item with its thread, under the path its channel has now', async () => {
+    const { julian, ada } = await people()
+    const root = await ada.post('ada/notes', `@[${JULIAN}] the plan`)
+    expect((await julian.inbox.items()).items).toMatchObject([{ thread: root.id, unread: 1, first: { channel: 'ada/notes' } }])
+    await ada.renameChannel('ada/notes', 'channels/notes')
+    const reply = await ada.reply(root.id, 'and a detail')
+    expect(await julian.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 2, first: { channel: 'channels/notes' }, last: { id: reply.id, channel: 'channels/notes' } }], unread: 1 })
+  })
+
+  it('takes an item, and its count, from a reader who can’t read the new path, and gives both back once they can', async () => {
+    // It reads `ada/` but for `ada/vault/`: a channel that moves there within `ada/` has no line of its own to keep.
+    const { board, grant, run, ada, me } = await partly({ 'ada/': ['read'], 'ada/vault/': [] })
+    const root = await ada.post('ada/notes', `@[${me}] the plan`)
+    expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 1 }], unread: 1 })
+    await ada.renameChannel('ada/notes', 'ada/vault/notes')
+    expect(await run.inbox.items()).toMatchObject({ items: [], unread: 0 })
+    // Nothing was removed: it's theirs where they can read it.
+    await board.updateGrant(grant.id, { can: { 'ada/': ['read'] } })
+    expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 1, first: { channel: 'ada/vault/notes' } }], unread: 1 })
+  })
+
+  it('goes by the path a channel has when its reader asks: a mention written before the rename is theirs where they read the new path', async () => {
+    const { run, ada, me } = await partly({ 'ops/': ['read'], 'ops/vault/': [] })
+    const root = await ada.post('ada/notes', `@[${me}] the plan`)
+    await ada.renameChannel('ada/notes', 'ops/notes')
+    expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, reasons: ['mention'], unread: 1, first: { channel: 'ops/notes' } }], unread: 1 })
+    // And one written where they could read, in a channel that has since gone where they can't: not theirs to see.
+    const gone = await ada.post('ops/plans', `@[${me}] another`)
+    await ada.renameChannel('ops/plans', 'ops/vault/plans')
+    expect((await run.inbox.items()).items.map((item) => item.thread)).toEqual([root.id])
+    expect(gone.id).not.toBe(root.id)
+  })
+
+  it('leaves a follow with the path it names: what’s written in the renamed channel isn’t covered, and what’s written at the old path is', async () => {
+    const { julian, ada } = await people()
+    await julian.inbox.follow({ channel: 'ada/notes' })
+    const before = await ada.post('ada/notes', 'before')
+    await ada.renameChannel('ada/notes', 'channels/notes')
+    await ada.post('channels/notes', 'in the renamed channel')
+    const after = await ada.post('ada/notes', 'in a new channel at the old path')
+    expect(await glance(julian)).toEqual([
+      { thread: after.id, message: null, reasons: ['channel'], unread: 1 },
+      { thread: before.id, message: null, reasons: ['channel'], unread: 1 },
+    ])
+    expect((await julian.inbox.follows()).follows).toMatchObject([{ channel: 'ada/notes' }])
+  })
+
+  it('covers a task that turned ready in a followed channel before its rename, by the path the channel had then', async () => {
+    const { julian, ada } = await people()
+    await julian.inbox.follow({ channel: 'ada/notes' })
+    const { task: first } = await ada.tasks.create('ada/notes', 'do this first')
+    const { task: waits } = await ada.tasks.create('ada/notes', { text: 'then this', needs: [first.id] })
+    // Both read: what's unread after is the news alone.
+    await julian.inbox.items()
+    await julian.inbox.mark(first.id)
+    await julian.inbox.mark(waits.id)
+    await (await ada.tasks.claim(first.id)).complete()
+    await ada.renameChannel('ada/notes', 'channels/notes')
+    expect(await tasks(julian, { unread: true })).toEqual([{ thread: waits.id, reasons: ['channel'], unread: 0, unreadTask: 'ready' }])
+  })
+
+  it('keeps a task’s item with its channel when another channel left the path it was renamed to, both before its reader asked', async () => {
+    // `vault/` is Ada's alone: Julian's agent reads everything else.
+    const board = testBoard()
+    const { julian, ada, claude } = await people(board)
+    await board.createGrant({ principals: [{ kind: 'user', userId: 'u_ada' }], can: { 'vault/': 'all' } })
+    await board.createGrant({ principals: [{ kind: 'everyone' }], can: { 'vault/': [] } })
+    await ada.post('plans/final', 'the plan before this one')
+    const { task } = await julian.tasks.create('plans/draft', { text: 'review the draft', for: CLAUDE })
+    // The old plan goes where the agent can't read, and the draft takes its path.
+    await ada.renameChannel('plans/final', 'vault/final')
+    await ada.renameChannel('plans/draft', 'plans/final')
+    expect(await tasks(claude)).toEqual([{ thread: task.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    expect((await claude.inbox.items()).items).toMatchObject([{ first: { channel: 'plans/final' } }])
+  })
 })
 
 describe('an inbox on a board with a scheduler', () => {

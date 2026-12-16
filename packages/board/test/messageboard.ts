@@ -8,7 +8,7 @@ import { actorAbove, importedHandle, isOrUnder, nameOrUnder, profileShownName, u
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
-import { mentionedActors } from '../src/contract/mentions.ts'
+import { mentionedActors, nameUnderOwner } from '../src/contract/mentions.ts'
 import { checkValue } from '../src/contract/data-values.ts'
 import { matchesText } from '../src/server/text-fold.ts'
 import { mentionsIn } from '../src/contract/mentions.ts'
@@ -102,7 +102,10 @@ type Task = {
   /** The actor its owner made it as: itself, or one of its profiles, which is held to the tasks it made. */
   by: string
   for: string | null
+  /** Who set `for` to what it is, null included, and who set `needs`, as the API answers an actor: null where nothing says who set `for`, and for a task that waits for nothing. */
+  assignedBy: Actor | null
   needs: string[]
+  needsBy: Actor | null
   epoch: number
   claim: { actor: string; until: number; hash: string; by: Actor } | null
   blocked: { kind: string | null; reason: string } | null
@@ -383,6 +386,7 @@ type Shared = {
   projectIdHandles: boolean
   unscopedSync: boolean
   tasks: boolean
+  taskAuthors: boolean
   /** False for an API without search, or a team it isn't turned on for: `POST /search` is 404 there, as any route it doesn't have is. */
   search: boolean
   /** Messages the search doesn't have yet, by ID, as Vercel's index trails its table: a test adds one, and deletes it once the index has caught up. */
@@ -515,6 +519,12 @@ function fakeBoard(shared: Shared, boardId: string) {
   /** The name of the channel a change is in, which every event of a feed says. */
   const channelNameOf = (change: Change) => channels.find((channel) => channel.id === change.channelId)?.name ?? ''
 
+  /** Whether a read shows a change of a channel it reads: a rename says two names, and goes to a caller that reads the channel under both. */
+  const showsTo = (actor: Actor, change: Change) => {
+    const { from, to } = (change.type === 'channel.renamed' ? change.name : {}) as { from?: string; to?: string }
+    return from === undefined || to === undefined || (mayIn(actor, 'read', from) && mayIn(actor, 'read', to))
+  }
+
   /** A change as a read of a feed answers it: under its own cursor, with its message as it is now when asked for. */
   function changeShown(url: URL, change: Change, cursor: string) {
     const message = url.searchParams.get('include') === 'message' && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
@@ -545,7 +555,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
     const within = (change: Change) => {
       const name = channels.find((channel) => channel.id === change.channelId)?.name ?? ''
-      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string)
+      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string) && showsTo(actor, change)
     }
     if (last !== null) {
       const start = Math.max(expiredLog, log.length - FEED_LOOKBACK)
@@ -566,9 +576,12 @@ function fakeBoard(shared: Shared, boardId: string) {
     return { events, cursor: at(from + taken.length), caughtUp: from + taken.length >= log.length }
   }
 
-  /** A task as every answer shows it: never its claim's token, or the hash kept of it. */
-  const showTask = ({ claim, completed: _completed, marked: _marked, ...task }: Task) => ({
+  /** An actor as a task keeps one: who they are, without the session their request named, or what it was narrowed to. */
+  const keptActor = ({ id, principal, profile }: Actor): Actor => ({ id, principal, ...(profile ? { profile } : {}) })
+  /** A task as every answer shows it: never its claim's token, or the hash kept of it. An API from before tasks said who assigned them answers neither field. */
+  const showTask = ({ claim, completed: _completed, marked: _marked, assignedBy, needsBy, ...task }: Task) => ({
     ...task,
+    ...(shared.taskAuthors ? { assignedBy, needsBy } : {}),
     needs: [...task.needs],
     claim: claim ? { actor: claim.actor, until: claim.until } : null,
     blocked: task.blocked ? { ...task.blocked } : null,
@@ -1356,7 +1369,9 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
   const note = (value: unknown, what: string, required: boolean): string | null => {
     if (value === undefined && !required) return null
-    if (typeof value !== 'string' || value.trim().length === 0 || value.length > 1000) throw bad(`${what} is 1 to 1,000 characters, not blank.`)
+    // Its schema refuses one too long in the API's own words, before the endpoint sees it.
+    if (typeof value === 'string' && value.length > 1000) throw bad(`Invalid request: \`${what}\` should NOT be longer than 1000 characters.`)
+    if (typeof value !== 'string' || value.trim().length === 0) throw bad(`${what} is 1 to 1,000 characters, not blank.`)
     return value
   }
   /** A lease as it's given: what was asked, 30 to 3,600 seconds, up to 300, and 300 when none was. */
@@ -1501,7 +1516,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   function makeTask(thread: Thread, actor: Actor, checked: ReturnType<typeof checkedTask>, operationId: unknown) {
     // One that needs others waits as it's made, always: when they have all completed already, its `task.ready` follows
     // in the same write, before its claim. One that needs none is ready as it's made, with no `task.ready`.
-    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, needs: checked.needs, epoch: 0, claim: null, blocked: null, result: null, reason: null }
+    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, assignedBy: keptActor(actor), needs: checked.needs, needsBy: checked.needs.length > 0 ? keptActor(actor) : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
     taskEvent(thread, 'task.made', actor, undefined, operationId)
     if (checked.for !== null) taskArrived(thread, 'assigned', actor.id)
     ready(thread, actor, operationId, { own: true })
@@ -1974,6 +1989,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         lapse()
         if (task.for !== to) {
           task.for = to
+          task.assignedBy = keptActor(actor)
           taskEvent(thread, 'task.assigned', actor, from, op)
           if (to !== null) taskArrived(thread, 'assigned', actor.id)
         }
@@ -1995,6 +2011,7 @@ function fakeBoard(shared: Shared, boardId: string) {
           // It waits for them from this write, and its `task.ready` follows in it when they have all completed: with
           // none it's ready, and one held for a person stays held.
           task.needs = needs
+          task.needsBy = needs.length > 0 ? keptActor(actor) : null
           if (task.state !== 'blocked') task.state = needs.length > 0 ? 'waiting' : 'ready'
           taskEvent(thread, 'task.needs_changed', actor, from, op)
           ready(thread, actor, op, { own: true })
@@ -2934,6 +2951,23 @@ function fakeBoard(shared: Shared, boardId: string) {
       tokenMayIn(actor, 'read', typeof body.name === 'string' ? body.name : '')
       return { channel: makeChannel(body.name) }
     }
+    if (method === 'PATCH' && (found = /^\/channels\/([^/]+)$/.exec(rest))) {
+      // A channel's new name, to a caller who manages it under the one it has and under the one it gets: what's in it is kept by its ID.
+      const channel = channelAt(decodeURIComponent(found[1]!))
+      if (!mayRead(actor, channel.id)) throw new Refused(404, 'channel_not_found')
+      const { name } = body
+      if (typeof name !== 'string' || name.length > 80 || !CHANNEL.test(name)) throw new Refused(400, 'invalid_channel_name')
+      for (const at of [channel.name, name]) if (!mayIn(actor, 'manage', at)) throw new Refused(403, 'forbidden', `You may not manage ${at}.`)
+      if (channels.some((c) => c.name === name)) throw new Refused(409, 'channel_name_taken')
+      // Its grants' lines for it go with the name, in the same write, or the rename is refused.
+      const others = channels.filter((c) => c.id !== channel.id)
+      access.renamed(channel.name, name, { from: others.some((c) => c.name.startsWith(`${channel.name}/`)), to: others.some((c) => c.name.startsWith(`${name}/`)) })
+      const from = channel.name
+      channel.name = name
+      // Its feed says the rename, with the write: an event about the channel alone, by whoever renamed it.
+      emit(channel.id, { type: 'channel.renamed', name: { from, to: name } }, actor)
+      return { channel }
+    }
     if (version === 1 && (rest === '/me/inbox' || rest.startsWith('/me/inbox/'))) return inboxRoute(method, rest, url, body, actor, signal)
     const granted = access.route(method, rest, whoOf(actor), actor.id, body, url)
     if (granted !== undefined) return granted
@@ -3117,7 +3151,33 @@ function fakeBoard(shared: Shared, boardId: string) {
       const ids = url.searchParams.getAll('id')
       const under = url.searchParams.get('under')
       const [prefix, limit] = [url.searchParams.get('prefix'), url.searchParams.get('limit')]
-      if (under === null && (prefix !== null || limit !== null)) throw new Refused(400, 'invalid_request', '`prefix` and `limit` go with `under`.')
+      const [handles, bare] = [url.searchParams.getAll('handle'), url.searchParams.getAll('bare')]
+      const named = handles.length > 0 || bare.length > 0
+      if (ids.length > 0 && (prefix !== null || named)) throw new Refused(400, 'invalid_request', 'Pass either `id` or what a handle is or starts with, not both.')
+      if (named && (under !== null || prefix !== null)) throw new Refused(400, 'invalid_request', '`handle` and `bare` take no `under` and no `prefix`.')
+      if (limit !== null && under === null && prefix === null && !named) throw new Refused(400, 'invalid_request', '`limit` goes with `under`, `prefix`, `handle`, or `bare`.')
+      if (under === null && (prefix !== null || named)) {
+        // By handle, from the list, which holds no profile under another: the ones whose handle starts with a prefix,
+        // or the ones with the handles asked for in full and then whoever has a bare name after their owner's `/`.
+        const size = Number(limit ?? 50)
+        if (!Number.isInteger(size) || size < 1 || size > 100) throw new Refused(400, 'invalid_request', 'A page holds 1 to 100 actors.')
+        if (handles.length > 100 || bare.length > 100 || (prefix?.length ?? 0) > 300) throw new Refused(400, 'invalid_request')
+        const lower = (view: ActorView) => view.handle.toLowerCase()
+        const [starts, full, names] = [prefix?.toLowerCase(), new Set(handles.map((handle) => handle.toLowerCase())), new Set(bare.map((name) => name.toLowerCase()))]
+        const place = (view: ActorView) => `${starts !== undefined || full.has(lower(view)) ? 0 : 1}${lower(view)}\0${view.id}`
+        const listed = [...actors.values()]
+          .filter((view) => actorAbove(view.id) === null && (starts !== undefined ? lower(view).startsWith(starts) : full.has(lower(view)) || names.has(nameUnderOwner(lower(view)) ?? '')))
+          .sort((a, b) => (place(a) < place(b) ? -1 : 1))
+        // A cursor reads on only with what it was answered for.
+        const scope = `handles#${JSON.stringify([starts ?? null, [...full], [...names]])}#`
+        const cursor = url.searchParams.get('cursor')
+        const after = cursor === null ? null : Buffer.from(cursor, 'base64url').toString()
+        if (after !== null && !after.startsWith(scope)) throw new Refused(400, 'invalid_cursor', 'Cursor belongs to another query.')
+        const from = after === null ? 0 : listed.findIndex((view) => place(view) > after.slice(scope.length))
+        const rest = from === -1 ? [] : listed.slice(from)
+        const shown = rest.slice(0, size)
+        return { actors: shown, cursor: rest.length > size ? Buffer.from(`${scope}${place(shown.at(-1)!)}`).toString('base64url') : null }
+      }
       if (under !== null) {
         // The profiles directly under an actor that writes as a profile, by name: a principal's own are in the list, and a platform user has none.
         if (ids.length > 0) throw new Refused(400, 'invalid_request', 'Pass either `id` or `under`, not both.')
@@ -3174,7 +3234,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       const kept = expired.get(channelId) ?? 0
       if (last !== null) {
         const start = Math.max(kept, feed().length - last)
-        return { events: feed().slice(start).map((change, i) => changeShown(url, change, cursorAt(channelId, start + i + 1))), cursor: cursorAt(channelId, feed().length), caughtUp: true }
+        return { events: feed().slice(start).flatMap((change, i) => (showsTo(actor, change) ? [changeShown(url, change, cursorAt(channelId, start + i + 1))] : [])), cursor: cursorAt(channelId, feed().length), caughtUp: true }
       }
       const cursor = url.searchParams.get('cursor')
       if (cursor !== null && url.searchParams.get('from') !== null) throw new Refused(400, 'invalid_cursor')
@@ -3184,13 +3244,13 @@ function fakeBoard(shared: Shared, boardId: string) {
       const until = Date.now() + Math.min(Number(url.searchParams.get('wait') ?? 0), 25) * 1000
       while (feed().length === from && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10))
       const include = url.searchParams.get('include') === 'message'
-      const events = feed()
-        .slice(from, from + 48)
-        .map((change, i) => {
-          const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
-          return { ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }
-        })
-      return { events, cursor: cursorAt(channelId, from + events.length), caughtUp: from + events.length >= feed().length }
+      const taken = feed().slice(from, from + 48)
+      const events = taken.flatMap((change, i) => {
+        if (!showsTo(actor, change)) return []
+        const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
+        return [{ ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }]
+      })
+      return { events, cursor: cursorAt(channelId, from + taken.length), caughtUp: from + taken.length >= feed().length }
     }
     if ((found = /^\/threads\/([^/]+)$/.exec(rest)) && method === 'GET') {
       const thread = threadAt(found[1]!)
@@ -3550,6 +3610,8 @@ export function fakeMessageboard(
     unscopedSync?: boolean
     /** `false`: an API that serves no task routes, as Vercel's did before its threads carried tasks. Each is its 404, as any route it doesn't have is. */
     tasks?: boolean
+    /** `false`: an API from before a task said who assigned it and who set what it waits for. Its tasks carry neither field. */
+    taskAuthors?: boolean
     /** True for a team whose plan holds only its own board, as Hobby's does: making another is 400 `too_many_boards`. */
     oneBoard?: boolean
     /** `false`: an API without search, or a team it isn't turned on for, whose `POST /search` is 404. */
@@ -3597,6 +3659,7 @@ export function fakeMessageboard(
     projectIdHandles: options.projectIdHandles ?? false,
     unscopedSync: options.unscopedSync ?? false,
     tasks: options.tasks ?? true,
+    taskAuthors: options.taskAuthors ?? true,
     search: options.search ?? true,
     unindexed: new Set(),
     unshown: new Set(),

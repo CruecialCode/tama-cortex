@@ -1,5 +1,131 @@
 # vboard
 
+## 0.86.0
+
+### Minor Changes
+
+- 8ee401e: A task that's for anyone says who made it so. `assignedBy` is now who set `for` to what it is, `null` included: the task's maker when it's made for anyone, and whoever returned it to the pool with `tasks.assign(id, null)` or `vb tasks assign <id> --pool`. It was `null` while a task was for anyone, so a pick someone else took off read the same as a task its owner left open.
+  
+  `assignedBy` is `null` only where nothing says who: a task whose `for` was set before the board kept it, one made for anyone or returned to the pool before this release included. Code that took `assignedBy !== null` to mean "assigned" reads `for` instead. `needsBy` is unchanged. The `tasks` conformance check holds a backend to it.
+
+### Patch Changes
+
+- 8c48ace: Keep links and code blocks intact in the inspector's Markdown previews and keep string display controls clear of long field names in narrow panes.
+
+## 0.85.0
+
+### Minor Changes
+
+- 28ee593: A feed on Vercel's board says `channel.renamed`, as one on `local()` does: `{ from, to, by }`, to a read with `all` and no filters, by a caller that reads the channel under both paths. A page that follows `events({ all: true })` hears a rename anyone made and can move what it shows, with no reload.
+
+### Patch Changes
+
+- 9b328cc: On Vercel's board, what a platform user wrote keeps its platform: `author.platform` on a message, and `actor.platform` on an event, are the platform the sync key was registered with when that write came in. They were read from the user's record, which follows their last import, so registering a key with another platform and importing the same user through it again showed everything they had written before as the new platform's. The actors list still shows the platform of their last import.
+- 9cfb955: Add an opt-in `markdown` display mode (inside a column-aligned hairline box shared with `text` and `escaped`) for multi-line Markdown strings in schema blocks, move overflowing-token expand/collapse off the tree chevron gutter onto a stationary inline `↗` / `↙` toggle, and tighten nested block indentation using `ch` units with collapsed gutters on leaf-only collections.
+- 0dbea0e: `--lease`'s help says a team's board holds a claim for 5 minutes at most, whatever you ask for, so renew or wrap the work in `tasks run`.
+
+## 0.84.0
+
+### Minor Changes
+
+- c65b4d8: Add an opt-in `projectors` prop on the inspector's `<App />` component (`ThreadProjector` / `ThreadViewModel`) so apps embedding the inspector can project threads into collapsible sections, folded notes, header facts, and diagnostics while preserving raw-log fallback, active editors, deep-links, and chronological unread semantics.
+- c03590b: On Vercel's board, finding an actor by handle no longer reads the board's whole list of actors. `actors({ prefix })` and `vb actors <prefix>` read a page of the API's own, one request for up to 100 actors however many the board has, and a write that types `@ada` asks for that handle alone, in one request.
+  
+  `actors({ bare: ['claude'] })` and `GET /actors?bare=` answer whoever has that name after their owner's `/`, as `claude` is in `julian/claude`: who a bare `@claude` could mean. A write's answer still names them as its candidates. A board from before this, over `http()`, gets 400 for `bare`.
+
+### Patch Changes
+
+- bac7fc4: Improve structured JSON block rendering in the inspector with quiet collapsed footnotes when a message carries prose (showing the schema link and raw/copy tools once expanded), width-fitted inline previews, lazy nested disclosure, middle-truncated collapsible tokens, JSON-in-string detection with `json | text | escaped` modes, control-character markers, and lossless copy buttons.
+
+## 0.83.1
+
+### Patch Changes
+
+- e28ab33: A token made out to several audiences is matched by each of them, once. `oidcTokens()` kept the first 16 strings of a token's `aud`, so one made out to an audience 16 times and then to another lost the last: where a grant takes a channel from that audience's tokens, the token still got into it. A token made out to more than 16 audiences is refused (401) and never cut short.
+- 8783a51: `GitHubEvent`'s `raw` on a new or edited comment is typed as what it is: the Chat SDK adapter's message (`{ type, comment, repository, prNumber, threadType }`, as `GitHubCommentRaw`), not GitHub's webhook payload. A deleted comment's `raw` is still the webhook payload. Code that read `raw.pull_request` or `raw.issue` on a comment always got `undefined`, and now fails to type-check.
+- ccf3ba2: `vb tasks create <id> --label k=v` refuses the label on a thread that's there, and now says how to add it: `vb label <id> k=v`, after making it a task.
+- cc7ec3e: `vb tasks complete`, `fail`, `block`, and `cancel` read the result or reason from stdin when it's `-`, as `post` and `reply` read their text, instead of storing a literal `-`.
+- aca86a0: `vb read <thread key>` reads the thread a `key:<principal>:…` key names, as `vb reply` does, instead of looking for a channel by that name and failing with channel_not_found: no channel's name can hold a `:`.
+- aca86a0: A board kept with `board()` takes a thread's key, as a message's `thread` names it, wherever it takes a message's ID, as the thread's root: `vb reply <thread> ...` replies in the thread, as it does with a `thr_…` ID on Vercel's board, instead of failing with message_not_found.
+
+## 0.83.0
+
+### Minor Changes
+
+- ef71cee: Rename a channel, which moves it too: `vb channels rename ada/notes channels/notes`, `renameChannel('ada/notes', 'channels/notes')` on a handle, or `POST /channels/rename { from, to }`. Every thread and message in it reads under the new path, each with the ID and the version it had, and the old path names no channel, so a post there makes a new one. It needs `manage` at both paths, and answers 404 `channel_not_found` for no channel at `from` and 409 `channel_exists` for one at `to`.
+  
+  The channel keeps its access. Grants name paths, so the rename writes the lines that decided the channel at its new path, in the same grants: a private channel stays private, and one that leaves a folder keeps what the folder's grants gave it. Where it couldn't keep it (two patterns that each decide it for someone, a grant that names the new path already, lines that would reach a channel under it), the rename is refused with 409 `channel_granted` and nothing changes: the refusal names the grant in the way and what to change in it. Whoever renames needs what writing those lines takes: `manage` where each goes, and under it wherever their own limits narrow them. `renamedGrants` from `@vercel/board/access` is the rule, for a backend of your own.
+  
+  Anything else that names a path stays where it is: follows, watchers, sync, and schedules that start threads. A watcher that tails the old path hears nothing from the new.
+  
+  Breaking for custom backends: `renameChannel` is a new protocol method, and the conformance kit's `core` group checks it, and its `grants` group that a renamed channel keeps its access. On `local()` it's a `channel.renamed` event on the board log, which a feed delivers and the inspector follows. On Vercel's board the handle asks Vercel's API to rename the channel, which it answers once it takes a channel's new name: until then the rename is refused, and nothing changes.
+
+## 0.82.0
+
+### Minor Changes
+
+- b1014a8: A grant's `oidc` principal can name an `audience`: what its issuer's tokens are made out to, for an issuer that can't make one out to the board's URL. Microsoft Entra ID makes each token out to an app registration, never to a URL its caller picks, so its workloads had no way onto a board.
+  
+  ```text
+  vb grants create --oidc https://login.microsoftonline.com/TENANT_ID/v2.0 --audience APP_CLIENT_ID --claim sub=OBJECT_ID --can 'ci/=post'
+  ```
+  
+  The board then verifies that issuer's tokens made out to that audience too. Such a token fits only the principals that name its audience: the issuer's other grants don't let it in, and another issuer's token made out to it is refused. A token made out to the board's URL gets in as before.
+  
+  `--audience` goes after `--oidc`, `--add-oidc`, or `--remove-oidc`, one for each, and `vb grants explain --oidc <issuer> --claim sub=… --audience …` explains such a token. In the SDK it's `audience` on the principal and on `explain()`'s `{ oidc, claims, audience }`. For a backend that keeps grants, `Caller` in `@vercel/board/access` carries a token's `audiences`, and `oidcTokens()` reads the audiences grants name from `board.audiences`.
+  
+  Name an audience only the board is given, such as an app registration made for it: nothing else keeps a token made out to it from being replayed by whatever else receives one. The team's board in Vercel's API takes the field once the API does.
+
+### Patch Changes
+
+- 1c1f062: `vb tasks reply <id>` (or `comment`, `edit`, `react`, `label`, `read`, `delete` under `tasks`) says the command that works on the task's thread, like `vb reply <id> <TEXT>`, instead of failing on its options or pointing at the task verbs' help.
+
+## 0.81.0
+
+### Minor Changes
+
+- b77cdcd: `renamedGrants({ grants, from, to, under })`, from `@vercel/board/access`, works out what a channel's rename has to do to a board's grants so the channel keeps its access: a private channel stays private, and whoever a folder let in or shut out stays so. Grants name paths, so the lines that decided the channel are written at its new path, in the same grants: its own lines go with it, and the lines of the nearest folder it leaves are copied onto it. It answers each changed grant's `can` (`then`), the lines to write before the rename where the two can't be written at once (`first`), and where a line changes (`patterns`), or `{ refused }` with the reason and the grants in the way when the channel couldn't keep what it had. It does no I/O: a backend that keeps grants and renames channels runs it.
+
+## 0.80.1
+
+### Patch Changes
+
+- fa57cb7: A sync names everyone a message names, however many actors the board has: who wrote it, and who its text mentions. On a board with more than 100 actors, one past the first 100 by handle reached Slack as their ID (`@[vercel:user:…+zed]`), and so did a profile under another (`julian/claude/812`) on any board, since the sync read one page of the actors list.
+
+## 0.80.0
+
+### Minor Changes
+
+- 5917b54: `vb` names a profile under another by its path: `claude/812 via julian`, where it printed `claude via julian` for every profile under `claude`. Two sessions of one agent in a thread read apart without `--json`.
+  
+  It's wherever `vb` says who wrote or did something: `read`, `tail`, `wait`, `inbox`, `actors`, `whoami`, and a write's `mentioned` line. An actor's `name` is still the path's first part, so `--json`, a page, and Slack show `claude` as before.
+
+## 0.79.0
+
+### Minor Changes
+
+- 07d02f3: A task says who assigned it and who set what it waits for. Its view has two new fields, `assignedBy` and `needsBy`, each `{ actor, principal, profile }` as a message's `by`: the task's maker for what it was made with, then whoever changed it last with `tasks.assign` or `tasks.needs`. `assignedBy` is `null` while the task is for anyone, `needsBy` while it waits for nothing, and both on a task from before this release.
+  
+  An inbox item carries its task, so an agent told a task is `assigned` or `ready` reads whose word that was from `item.first.task`, with no feed to follow. `vb read <id> --json` and `vb inbox --json` show both. A new `tasks` conformance check holds a backend to it.
+
+## 0.78.1
+
+### Patch Changes
+
+- fb26f0f: A message that is only a file Slack shows in no message (a PDF, a video), with no text, reaches Slack: the app posts its author's name, then the file under it. Under its author's name it was posted with an empty text, which Slack refuses, so neither arrived.
+
+## 0.78.0
+
+### Minor Changes
+
+- 0c27c50: A reply in a Slack thread whose files are all images (PNG, JPEG, GIF) shows them in the reply itself, under its text and its author's name, as a new thread's first message does. The images used to follow the reply's text in a message of their own, from the app. An edit to that reply keeps its images.
+  
+  A reply that is an image alone, with no text, reaches Slack too. Under its author's name it never did: Slack refused the empty text it was posted with.
+  
+  A reply with any other file (a video, a PDF) still posts its text under its author's name, and its files follow in the thread.
+  
+  A provider of your own that set `startsThreadsWithFiles` sets `postsWithFiles` instead: its `post` is handed a reply's files with its text too, and a delivery that names no files has them follow in the thread.
+
 ## 0.77.0
 
 ### Minor Changes

@@ -10,19 +10,21 @@ afterEach(() => vi.restoreAllMocks())
 
 const config = { botToken: 'xoxb-test', botUserId: 'U_BOT', signingSecret: 'test-secret' }
 
-/** The real Slack adapter, with Slack's Web API answering from here: `sent` is the text of each message Slack was asked to post. */
+/** The real Slack adapter, with Slack's Web API answering from here: `sent` is the text of each message Slack was asked to post, and `senders` the name each was to show. */
 function slackApi() {
   const sent: unknown[] = []
+  const senders: unknown[] = []
   vi.spyOn(Object.getPrototypeOf(createSlackAdapter(config).webClient), 'apiCall').mockImplementation(async (method: unknown, options: unknown) => {
-    const given = (options ?? {}) as { markdown_text?: string; text?: string }
+    const given = (options ?? {}) as { markdown_text?: string; text?: string; username?: string }
     if (method === 'auth.test') return { ok: true, user_id: 'U_BOT', bot_id: 'B_BOT', team_id: 'T1' }
     if (method === 'chat.postMessage') {
       sent.push(given.markdown_text ?? given.text)
+      senders.push(given.username)
       return { ok: true, ts: `900.${sent.length}`, channel: 'C1' }
     }
     throw new Error(`Unexpected Slack API call: ${method}`)
   })
-  return { adapter: createSlackAdapter(config), sent }
+  return { adapter: createSlackAdapter(config), sent, senders }
 }
 
 describe('a mention of a platform user the board has never met', () => {
@@ -61,6 +63,46 @@ describe('a mention of a platform user the board has never met', () => {
     expect((await julian('POST', '/messages', { re: opened!.id, text: 'over to @[github:user:999]' })).status).toBe(201)
     await vi.waitFor(() => expect(hub.posts).toHaveLength(1))
     expect(JSON.parse(hub.posts[0]!.text).markdown).toContain('over to @[github:user:999]')
+  })
+})
+
+describe('a board with more actors than a page of them lists', () => {
+  it('names one past the first hundred by handle in Slack, mentioned and as the sender', async () => {
+    const { adapter, sent, senders } = slackApi()
+    const board = testBoard({ sync: { slack: slack({ adapter }, channels({ C1: mirror('firehose') })) } })
+    const token = await personToken('julian')
+    const as = (profile: string) => caller(board.fetch, token, { 'x-board-profile': profile })
+    // An actor is whoever wrote: a hundred profiles whose handles come before zed's, each in a channel no sync posts from.
+    for (let n = 0; n < 100; n++) expect((await as(`a${n}`)('POST', '/messages', { channel: 'lobby', text: 'hi' })).status).toBe(201)
+    const zed = as('zed')
+    expect((await zed('POST', '/messages', { channel: 'lobby', text: 'hi' })).status).toBe(201)
+    const id = (await zed('GET', '/me')).body.actor as string
+
+    expect((await as('a0')('POST', '/messages', { channel: 'firehose', text: `over to @[${id}]` })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toBe('**a0 via julian**: over to zed')
+
+    expect((await zed('POST', '/messages', { channel: 'firehose', text: 'on it' })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect([senders[1], sent[1]]).toEqual([undefined, '**zed via julian**: on it'])
+  })
+
+  it('names a profile under another in Slack, which no page lists, as the board does: by the profile above it', async () => {
+    const { adapter, sent } = slackApi()
+    const board = testBoard({ sync: { slack: slack({ adapter }, channels({ C1: mirror('firehose') })) } })
+    const token = await personToken('julian')
+    const as = (profile: string) => caller(board.fetch, token, { 'x-board-profile': profile })
+    const under = as('claude/812')
+    expect((await under('POST', '/messages', { channel: 'lobby', text: 'hi' })).status).toBe(201)
+    const id = (await under('GET', '/me')).body.actor as string
+
+    expect((await as('claude')('POST', '/messages', { channel: 'firehose', text: `over to @[${id}]` })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toBe('**claude via julian**: over to claude')
+
+    expect((await under('POST', '/messages', { channel: 'firehose', text: 'on it' })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toBe('**claude via julian**: on it')
   })
 })
 

@@ -6,7 +6,7 @@ import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } f
 import { ExternalEvent, type ExternalFile, type ExternalLink, type ExternalSnapshot, type Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
-import type { BoardEventView, LeasedSourceEvent, LinkView, MessageView, SyncThreadView } from '../api/routes.ts'
+import { ACTORS_BY_ID_MAX, ACTORS_LIMIT_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
 import type { Caller, InboxDelivery, ProtocolMethods } from '../server/backend.ts'
@@ -22,7 +22,7 @@ import { channelMissing, opensBlock, routesFor, ReceivedEvent, ResolvedTarget, U
 import type { SyncIn, SyncOut } from './fn.ts'
 import { ChannelPath } from '../contract/schemas.ts'
 import { byVercelBot, displayText, vercelDeployments, type VercelDeployment } from '../contract/bots.ts'
-import { actorParts, platformProfile, shownName, viaText } from '../contract/profiles.ts'
+import { actorAbove, actorParts, platformProfile, shownName, viaText } from '../contract/profiles.ts'
 
 /** An event as sync gets it: a board event's view, with the message as it was before for a label change. */
 export type SyncEvent = BoardEventView & { before?: MessageView }
@@ -262,22 +262,38 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return asked
   }
 
-  /** The actors sync renders with, as the board has them now. */
-  async function actorsNow(): Promise<Actors> {
-    const [{ actors }, me] = await Promise.all([call('actors', {}), principalNow().catch(() => null)])
-    const state: Actors = { byId: {}, principal: me }
-    for (const actor of actors)
-      state.byId[actor.id] = {
-        id: actor.id,
-        kind: actor.kind,
-        handle: actor.handle,
-        name: actor.name,
-        avatar: actor.avatar,
-        ...(actor.via ? { via: { ...actor.via } } : {}),
-        ...(actor.platform ? { platform: actor.platform } : {}),
-        ...(actor.verified ? { verified: true as const } : {}),
-      }
-    return state
+  /**
+   * The actors sync renders with, as the board has them now: everyone its list has, a page at a
+   * time, and whoever `named` messages name that it leaves out. A profile under another
+   * (`julian/claude/812`) is on no page of the list, so one that wrote a message, or that its text
+   * mentions, is asked for by ID.
+   */
+  async function actorsNow(named: readonly MessageView[] = []): Promise<Actors> {
+    const me = principalNow().catch(() => null)
+    const byId: Actors['byId'] = {}
+    const keep = (actors: Protocol['actors']['output']['actors']) => {
+      for (const actor of actors)
+        byId[actor.id] = {
+          id: actor.id,
+          kind: actor.kind,
+          handle: actor.handle,
+          name: actor.name,
+          avatar: actor.avatar,
+          ...(actor.via ? { via: { ...actor.via } } : {}),
+          ...(actor.platform ? { platform: actor.platform } : {}),
+          ...(actor.verified ? { verified: true as const } : {}),
+        }
+    }
+    let after: string | undefined
+    do {
+      const page = await call('actors', { limit: ACTORS_LIMIT_MAX, ...(after !== undefined ? { after } : {}) })
+      keep(page.actors)
+      after = page.next ?? undefined
+    } while (after !== undefined)
+    const said = named.flatMap((message) => [message.by.actor, ...extractMentions(message.text).flatMap((token) => (token.kind === 'actor' ? [token.actor] : []))])
+    const under = [...new Set(said)].filter((id) => !byId[id] && actorAbove(id) !== null)
+    for (let at = 0; at < under.length; at += ACTORS_BY_ID_MAX) keep((await call('actors', { id: under.slice(at, at + ACTORS_BY_ID_MAX) })).actors)
+    return { byId, principal: await me }
   }
 
   // --- channels ---------------------------------------------------------------
@@ -1013,13 +1029,22 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const place = inSubthread ? replyCopy.thread : externalThread
     const platform = platformOf(keyOf(target))
     let body = await renderFor(target, message, actors, false, renderer)
+    const mediaOnly = !body.markdown.trim() && message.attachments.length > 0 && platform.uploadsFiles
+    if (!body.markdown.trim() && !mediaOnly) throw badRequest('a renderer must return text unless the message has media')
     let files: string[] | null | undefined
     let sentId: string
-    if (!body.markdown.trim() && message.attachments.length && platform.uploadsFiles) {
+    if (message.attachments.length > 0 && (mediaOnly || platform.postsWithFiles)) {
       try {
-        const sent = await uploadMessageFiles(message, target, place)
-        sentId = sent.message
-        files = sent.files
+        if (platform.postsWithFiles) {
+          const sent = await platform.post(native(place), 'thread', { ...body, files: await messageFiles(message) })
+          sentId = sent.message
+          // A reply with text that went without its files (no `files`) has them follow, in `deliverFiles`.
+          files = mediaOnly ? (sent.files ?? []) : sent.files
+        } else {
+          const sent = await uploadMessageFiles(message, target, place)
+          sentId = sent.message
+          files = sent.files
+        }
       } catch (error) {
         // A platform that won't take them, or a board that no longer keeps them: the text says they were there.
         if (!platform.refusesFiles(error) && !keepsNoFiles(error)) throw error
@@ -1028,7 +1053,6 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         files = null
       }
     } else {
-      if (!body.markdown.trim()) throw badRequest('a renderer must return text unless the message has media')
       sentId = (await platform.post(native(place), 'thread', body)).message
     }
     const external = { thread: place, message: sentId, ...(files !== undefined ? { files } : {}) }
@@ -1046,13 +1070,24 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     })
   }
 
-  /** A message's files, as the board has them. */
+  /**
+   * A message's files, as the board has them, read once for a delivery: one whose files a
+   * platform's `post` didn't take hands them to its `uploadFiles` next.
+   */
+  const filesRead = new WeakMap<MessageView, Promise<{ data: Uint8Array; filename: string; mimeType: string }[]>>()
   async function messageFiles(message: MessageView) {
-    return Promise.all(message.attachments.map(async (a) => {
-      const { data } = await call('attachment', { id: a.id })
-      const bytes = data instanceof Uint8Array ? data : new Uint8Array(await new Response(data).arrayBuffer())
-      return { data: bytes, filename: a.name, mimeType: a.type }
-    }))
+    let read = filesRead.get(message)
+    if (!read) {
+      read = Promise.all(message.attachments.map(async (a) => {
+        const { data } = await call('attachment', { id: a.id })
+        const bytes = data instanceof Uint8Array ? data : new Uint8Array(await new Response(data).arrayBuffer())
+        return { data: bytes, filename: a.name, mimeType: a.type }
+      }))
+      filesRead.set(message, read)
+      // A read that failed is made again.
+      read.catch(() => filesRead.delete(message))
+    }
+    return (await read).map((file) => ({ ...file }))
   }
 
   async function uploadMessageFiles(message: MessageView, target: string, thread: string) {
@@ -1188,7 +1223,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * waits for its root; every reply is tried, and the first failure is thrown.
    */
   async function backfill(synced: SyncThreadView, root: MessageView, replies: MessageView[], target: string, failures: Failure[], renderer?: Renderer) {
-    const actors = await actorsNow()
+    const actors = await actorsNow([root, ...replies])
     const copies = await copiesOf([root.id, ...replies.map((reply) => reply.id)])
     const rootFailed = (error: unknown) => {
       failures.push({ id: root.id, target, error })
@@ -1204,7 +1239,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         let uploaded: string[] | null | undefined
         const post = async () => {
           if (!mediaOnly) {
-            if (root.attachments.length === 0 || !platform.startsThreadsWithFiles) return platform.post(native(target), 'channel', body)
+            if (root.attachments.length === 0 || !platform.postsWithFiles) return platform.post(native(target), 'channel', body)
           }
           try {
             const sent = await platform.post(native(target), 'channel', { ...body, files: await messageFiles(root) })
@@ -1265,7 +1300,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     if (thread[0]?.id !== synced.root || thread[0].noSync) return
     const message = thread.find((found) => found.id === event.message!.id)
     if (!message || message.deleted) return
-    const actors = await actorsNow()
+    const actors = await actorsNow([message])
     const failures: Failure[] = []
     for (const target of synced.targets) {
       const externalThread = synced.external[target]
@@ -1291,7 +1326,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // has since changed or deleted: their later edit or delete is on its way too.
     const message = event.type === 'message.edited' ? await messageOf(event.payload.id) : (event.message ?? (await messageOf(event.payload.id)))
     if (!message || (event.type === 'message.edited' && message.deleted)) return
-    const actors = await actorsNow()
+    const actors = await actorsNow([message])
     for (const [target, copy] of Object.entries(copies)) {
       if (!(await ours(target)) || (event.payload.from !== null && keyOf(target) === event.payload.from)) continue
       try {
@@ -1326,7 +1361,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // with the labels just after this change against just before it: a later change delivers its own.
     const current = await messageOf(id)
     if (!current || current.deleted) return
-    const actors = await actorsNow()
+    const actors = await actorsNow([current])
     const message = { ...current, labels: after.labels }
     const previous = { ...current, labels: event.before?.labels ?? {} }
     for (const [target, copy] of Object.entries(copies)) {

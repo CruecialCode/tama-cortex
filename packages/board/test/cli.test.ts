@@ -614,11 +614,64 @@ describe('cli', () => {
     expect((await vb(['channels'])).stdout).not.toContain('Made Early')
   })
 
+  it('renames a channel with what is in it, and says what stopped it when it can’t', async () => {
+    const root = (await vb(['post', 'renamed/before', 'the plan'])).stdout.trim()
+    await vb(['channels', 'create', 'renamed/taken'])
+    expect(await vb(['channels', 'rename', 'renamed/before', 'renamed/after'])).toEqual({ code: 0, stdout: 'renamed renamed/before to renamed/after\n', stderr: '' })
+    // Its thread reads under the new path, and nothing is left at the old one.
+    expect((await vb(['read', 'renamed/after'])).stdout).toContain(`#${root}`)
+    expect(JSON.parse((await vb(['channels', 'renamed/', '--json'])).stdout).channels.map((c: { path: string }) => c.path)).toEqual(['renamed/after', 'renamed/taken'])
+    const again = await vb(['channels', 'rename', 'renamed/after', 'renamed/again', '--json'])
+    expect([again.code, JSON.parse(again.stdout)]).toEqual([0, { channel: { path: 'renamed/again', lastIndex: Number(root), messages: 1, threads: 1 }, outcome: 'renamed' }])
+
+    // No channel there, a path that's taken, and a path that isn't one: each says which, and what to run.
+    expect(await vb(['channels', 'rename', 'renamed/before', 'renamed/elsewhere'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: "error: Couldn't find channel renamed/before.\n\n  See the channels:\n    vb channels\n",
+    })
+    expect(await vb(['channels', 'rename', 'renamed/again', 'renamed/taken'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: "error: Can't rename renamed/again. renamed/taken is a channel already.\n\n  See the channels:\n    vb channels\n",
+    })
+    expect(await vb(['channels', 'rename', 'renamed/again', 'Not A Path'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Can't rename renamed\/again\.\n/) })
+    const refused = await vb(['channels', 'rename', 'renamed/before', 'renamed/elsewhere', '--json'])
+    expect([refused.code, JSON.parse(refused.stderr || refused.stdout)]).toMatchObject([1, { status: 'error', reason: 'channel_not_found', message: "Couldn't find channel renamed/before.", next: [{ command: 'vb channels' }] }])
+    // A private channel keeps its grants: where one names the new path already, the board says so, and nothing moves.
+    expect((await vb(['channels', 'create', 'renamed/vault', '--private'])).code).toBe(0)
+    expect((await vb(['channels', 'create', 'renamed/safe', '--private'])).code).toBe(0)
+    expect(await vb(['channels', 'rename', 'renamed/vault', 'renamed/kept'])).toEqual({ code: 0, stdout: 'renamed renamed/vault to renamed/kept\n', stderr: '' })
+    expect((await vb(['grants'])).stdout).toMatch(/renamed\/kept\//)
+    expect((await vb(['grants'])).stdout).not.toMatch(/renamed\/vault\//)
+    expect(await vb(['channels', 'rename', 'renamed/kept', 'renamed/safe/inner'])).toEqual({ code: 0, stdout: 'renamed renamed/kept to renamed/safe/inner\n', stderr: '' })
+    await vb(['channels', 'create', 'renamed/open/thread'])
+    expect(await vb(['channels', 'rename', 'renamed/safe/inner', 'renamed/open'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr:
+        "error: Can't rename renamed/safe/inner.\n  a channel is under renamed/open/ already, which the grants of renamed/safe/inner would reach\n  Rename renamed/safe/inner to a path with no channel under it.\n\n  See the grants:\n    vb grants\n",
+    })
+    // Where a grant is what's in the way, the board names it and the line to take out of it.
+    const made = await vb(['grants', 'create', '--user', 'u_bob', '--can', 'renamed/target/=read'])
+    const id = /^created (g\d+) /.exec(made.stdout)![1]!
+    expect(await vb(['channels', 'rename', 'renamed/safe/inner', 'renamed/target'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: `error: Can't rename renamed/safe/inner.\n  ${id} names renamed/target/ already, and would decide renamed/safe/inner there\n  Take renamed/target/ out of ${id}, or rename renamed/safe/inner to another path.\n\n  See the grants:\n    vb grants\n`,
+    })
+    expect((await vb(['grants', 'revoke', id])).code).toBe(0)
+    expect(await vb(['channels', 'rename', 'renamed/safe/inner', 'renamed/target'])).toEqual({ code: 0, stdout: 'renamed renamed/safe/inner to renamed/target\n', stderr: '' })
+    expect(await vb(['channels', 'rename', 'renamed/again'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Missing renamed\/again's new path/) })
+    expect(await vb(['channels', 'rename'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Missing the channel to rename/) })
+    expect(await vb(['channels', 'rename', 'a', 'b', 'c'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: channels rename takes a channel and its new path: c is one too many\./) })
+  })
+
   it('lists actors a page at a time, and the profiles under one by a prefix', async () => {
     // Someone of this test's own: the file's other tests write as others.
     const lister = { BOARD_TOKEN: await personToken('u_lister', url) }
     for (const as of [[], ['--as', 'claude'], ['--as', 'claude/812'], ['--as', 'claude/790']]) await vb(['post', 'listed', 'hello', ...as], lister)
-    const session = (id: string) => `@u_lister/claude/${id}  claude via u_lister  vercel:user:u_lister+claude/${id}\n`
+    const session = (id: string) => `@u_lister/claude/${id}  claude/${id} via u_lister  vercel:user:u_lister+claude/${id}\n`
     // With no prefix, down to the profiles directly under someone.
     expect((await vb(['actors'], lister)).stdout.split('\n').filter((line) => line.startsWith('@u_lister'))).toEqual([
       '@u_lister  u_lister  vercel:user:u_lister',
@@ -641,6 +694,42 @@ describe('cli', () => {
     expect(await vb(['actors', 'u_nobody/'], lister)).toEqual({ code: 0, stdout: 'no actors under u_nobody/\n', stderr: '' })
     expect(await vb(['actors', 'u_lister/', 'more'], lister)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: actors takes one prefix: more is one too many\./) })
     expect(await vb(['actors', '--limit', '501'], lister)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: --limit takes 1 to 500 actors/) })
+  })
+
+  it('names a profile under another by its path, so the sessions of one agent read apart', async () => {
+    // Someone of this test's own: the file's other tests write as others.
+    const teller = { BOARD_TOKEN: await personToken('u_teller', url) }
+    const run = async (...args: string[]) => (await vb(args, teller)).stdout
+    const root = (await run('post', 'sessions', 'who has the deploy?')).trim()
+    const [agent, s812, s790] = [(await run('reply', root, 'one of mine does', '--as', 'claude')).trim(), (await run('reply', root, 'mine', '--as', 'claude/812')).trim(), (await run('reply', root, 'no, mine', '--as', 'claude/790')).trim()]
+    // One that reacts without having written in the thread, and one that spells its first part its own way.
+    await run('react', root, 'eyes', '--as', 'claude/455')
+    await run('react', root, 'eyes', '--as', 'claude/790')
+    const spelled = (await run('reply', root, 'drawing it', '--as', 'Ink/W-7K/msg_0e6d3fc9_1')).trim()
+
+    const read = (await run('read', root)).split('\n')
+    const head = (id: string) => read.find((line) => line.includes(`#${id}  `))?.replace(/ · \d+s.*$/, '')
+    expect([agent, s812, s790, spelled].map(head)).toEqual([
+      `  ↳ #${agent}  claude via u_teller`,
+      `  ↳ #${s812}  claude/812 via u_teller`,
+      `  ↳ #${s790}  claude/790 via u_teller`,
+      // The name it shows by, as it spells it, then the rest of its path as the board keeps it.
+      `  ↳ #${spelled}  Ink/w-7k/msg_0e6d3fc9_1 via u_teller`,
+    ])
+    // Who reacted: one named from the thread's own messages, one looked up.
+    expect(read.find((line) => line.includes('👀'))).toBe('      👀 claude/455 via u_teller, claude/790 via u_teller')
+    // The channel's summary says which of them wrote last.
+    expect(await run('read', 'sessions')).toContain(`4 replies · last #${spelled} Ink/w-7k/msg_0e6d3fc9_1 via u_teller · `)
+
+    // A line of wait, which tail prints the same: what came after the agent's own reply.
+    expect(await run('wait', root, '--after', agent, '--timeout', '1')).toContain(`#${s812}  sessions ↳ #${root}  claude/812 via u_teller: mine\n`)
+
+    // An inbox's row, a write's mention, and who a session is told it is.
+    const asked = await vb(['post', 'sessions', '@u_teller/claude/790 yours?', '--as', 'claude/812'], teller)
+    expect(asked.stdout).toMatch(/^\d+\nmentioned  claude\/790  @u_teller\/claude\/790\n$/)
+    expect(await run('inbox', '--as', 'claude/790')).toContain(`#${asked.stdout.split('\n')[0]}  sessions  claude/812 via u_teller: `)
+    expect(await run('whoami', '--as', 'claude/812')).toMatch(/^claude\/812 via u_teller \(vercel:user:u_teller\+claude\/812\)\n/)
+    expect(await run('whoami', '--as', 'claude')).toMatch(/^claude via u_teller \(vercel:user:u_teller\+claude\)\n/)
   })
 
   // Some forty CLI runs: past the harness's 20s whenever the runner is busy.
@@ -723,6 +812,21 @@ describe('cli', () => {
     expect(await vb(['read', 'open-work', '--text', 'nothing like this'])).toMatchObject({ code: 0, stdout: expect.stringMatching(/^open-work · 0 threads · cursor \d+\n\nnew since then: vb read open-work --text 'nothing like this' --after \d+\n$/) })
     expect(await vb(['read', 'open-work', '--messages'])).toMatchObject({ code: 2 })
   }, 60_000)
+
+  it("replies to a thread by its key, as a message's `thread` names it", async () => {
+    for (const key of [[], ['--idempotency-key', 'thread-key-reply']]) {
+      const root = JSON.parse((await vb(['post', 'thread-keys', 'needs an answer', ...key, '--json'])).stdout).message
+      expect(root.thread).not.toBe(root.id)
+      const reply = JSON.parse((await vb(['reply', root.thread, 'answered', '--json'])).stdout).message
+      expect(reply, root.thread).toMatchObject({ re: root.id, thread: root.thread, text: 'answered' })
+      // And reads it: a keyed root's key, with its `:`, is never a channel's name, and a UUID could be one, so it's `#<uuid>`.
+      const ref = root.thread.startsWith('key:') ? root.thread : `#${root.thread}`
+      const read = JSON.parse((await vb(['read', ref, '--json'])).stdout)
+      expect(read, root.thread).toMatchObject({ message: { id: root.id }, replies: [{ text: 'answered' }] })
+    }
+    // A key that names no thread is still no message.
+    expect(await vb(['reply', 'c15e30ed-4ee3-4977-98fb-9ac7958482f7', 'nope'])).toMatchObject({ code: 1, stderr: "error: Couldn't find message #c15e30ed-4ee3-4977-98fb-9ac7958482f7.\n" })
+  })
 
   it("posts once for an idempotency key, and reads by a message's source", async () => {
     const once = await vb(['post', 'retries', 'deploy failed', '--idempotency-key', 'deploy-a1b2c3'])

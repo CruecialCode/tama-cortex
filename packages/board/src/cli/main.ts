@@ -24,7 +24,7 @@ import { explainPrincipalOf, explanationLine, GrantMisuse, grantCanOf, KINDS, pa
 import { formatSchema, formatSchemas } from './schemas.ts'
 import { parseSchemaId } from '../contract/data-schemas.ts'
 import { block } from '../contract/blocks.ts'
-import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
+import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, nameOf, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
 import { fileClaims, memoryClaims, tokenClaims, type Claims } from './claims.ts'
 import { runCommand } from './run.ts'
 import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHook, type HookAgent } from './hooks.ts'
@@ -298,6 +298,9 @@ function parse(argv: string[]) {
   current = { command: word, args: [] }
   const removed = removedCommand(word ?? '')
   if (removed) throw removed
+  // `tasks reply 42 --message ...`: a thread's command under tasks, which no task verb's options would make sense of.
+  const onThread = word === 'tasks' ? taskThreadCommand(args.slice(args.indexOf(word) + 1)) : undefined
+  if (onThread) throw onThread
   try {
     const table = optionsFor(word)
     const parsed = parseArgs({ args: markAttachmentId(args), allowPositionals: true, options: table }) as ReturnType<typeof parseAll>
@@ -507,8 +510,11 @@ const exists = (path: string) =>
 const tooLarge = (path: string) =>
   new Failed({ class: 'limit', reason: 'payload_too_large', message: `Can't attach ${path}. It's over ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB, the most an attachment can be.` })
 
-/** Whether an ID goes in and out bare: a number, or one Vercel's API hands out (`msg_…`, or a thread's `thr_…`), a message even where a channel has its name. */
-const bareId = (value: string) => /^\d+$/.test(value) || isApiMessageId(value) || apiThreadRoot(value) !== null
+/**
+ * Whether an ID goes in and out bare: a number, one Vercel's API hands out (`msg_…`, or a thread's `thr_…`), or a
+ * thread's key (`key:<principal>:…`, which no channel's name can be), a message even where a channel has its name.
+ */
+const bareId = (value: string) => /^\d+$/.test(value) || isApiMessageId(value) || apiThreadRoot(value) !== null || /^key:\S+$/.test(value)
 
 /**
  * What a value that starts like Vercel's message or thread ID but isn't a whole one (a copy cut short) would be
@@ -925,7 +931,7 @@ function doing(): string {
     case 'schedule':
       return a === 'cancel' ? `cancel schedule ${b}` : `schedule a message in ${message ? ref(a) : (a ?? 'a channel')}`
     case 'channels':
-      return a === 'create' ? `create ${b ?? 'the channel'}` : 'list channels'
+      return a === 'create' ? `create ${b ?? 'the channel'}` : a === 'rename' ? `rename ${b ?? 'the channel'}` : 'list channels'
     case 'schedules':
     case 'actors':
       return `list ${command}`
@@ -1169,6 +1175,9 @@ function failureOf(error: unknown): Failure {
       ]),
       details: [],
     }
+  // A rename's channel that isn't there: the board's channels are a command away.
+  if (status === 404 && code === 'channel_not_found' && current.command === 'channels' && current.args[0] === 'rename' && current.args[1] !== undefined)
+    return { ...theirs('not_found', code, `Couldn't find channel ${current.args[1]}.`, [{ instruction: 'See the channels', argv: [...cli(), 'channels', ...onThisBoard()] }]), details: [] }
   if (status === 404) {
     const thing = missing()
     // What it names says it, and the board's "message not found: 812" says no more.
@@ -1184,6 +1193,15 @@ function failureOf(error: unknown): Failure {
     const labeled = code === 'label_conflict' && (flags.if !== undefined || flags['if-unset'] !== undefined) && args[0] !== undefined
     // An edit's or a delete's --if-revision: the message as it is now has the revision to pass.
     const changed = code === 'revision_conflict' && flags['if-revision'] !== undefined && args[0] !== undefined
+    // A rename to a path that's a channel already: the board says which.
+    if (code === 'channel_exists' && current.command === 'channels' && args[0] === 'rename' && args[2] !== undefined)
+      return { ...theirs('conflict', code, `Can't ${doing()}. ${args[2]} is a channel already.`, [{ instruction: 'See the channels', argv: [...cli(), 'channels', ...onThisBoard()] }]), details: [] }
+    // A rename the channel couldn't keep its access through: the board says what stands in the way and what to change, and the grants are a command away.
+    if (code === 'channel_granted' && current.command === 'channels' && args[0] === 'rename')
+      return {
+        ...theirs('conflict', code, `Can't ${doing()}.`, [{ instruction: 'See the grants', argv: [...cli(), 'grants', ...onThisBoard()] }]),
+        details: [message, ...(typeof hint === 'string' ? [hint] : [])],
+      }
     // A schema version that's there with another definition: what it holds is a read away.
     if (code === 'schema_immutable' && current.command === 'schemas' && args[1] !== undefined)
       return theirs('conflict', code, `Can't ${doing()}.`, [{ instruction: "See what it's registered as", argv: [...cli(), 'schemas', 'inspect', args[1]] }])
@@ -1488,7 +1506,7 @@ function warn(warning: Warning) {
 function sayMentions(mentions: Mentioned[] | undefined) {
   for (const { written, actor, candidates } of mentions ?? []) {
     if (actor) {
-      if (!flags.json) out(`mentioned  ${actor.name}  @${actor.handle}`)
+      if (!flags.json) out(`mentioned  ${nameOf(actor, actor.id)}  @${actor.handle}`)
     } else if (candidates.length === 0) {
       warn({ reason: 'unknown_mention', message: `${written} names no one here: it stays text, and mentions no one.` })
     } else {
@@ -1623,7 +1641,17 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         } else out(created ? `created ${channel.path}` : `${channel.path} already exists`)
         return 0
       }
-      // What isn't `list` or `create` is the prefix of a list, `channels dev/`: with more after it, a command there isn't.
+      if (sub === 'rename') {
+        const [from, to, extra] = rest
+        if (!from) throw usage('Missing the channel to rename, such as dev/alerts.', { reason: 'missing_arguments' })
+        if (!to) throw usage(`Missing ${from}'s new path, such as dev/alarms.`, { reason: 'missing_arguments' })
+        if (extra !== undefined) throw usage(`channels rename takes a channel and its new path: ${extra} is one too many.`)
+        const { channel } = await client().renameChannel(from, to)
+        if (flags.json) result({ channel, outcome: 'renamed' })
+        else out(`renamed ${from} to ${channel.path}`)
+        return 0
+      }
+      // What isn't `list`, `create`, or `rename` is the prefix of a list, `channels dev/`: with more after it, a command there isn't.
       if (sub !== undefined && sub !== 'list' && rest.length > 0) throw usage(`Unknown command ${sub} for ${named()} channels.`, { reason: 'unknown_command' })
       const [prefix, extra] = sub === 'list' ? rest : args
       if (extra !== undefined) throw usage(`channels list takes one prefix: ${extra} is one too many.`)
@@ -3017,6 +3045,39 @@ async function claimFor(board: Board, claims: Claims, target: string | undefined
   })
 }
 
+/** What a task's thread takes like any message's, by the command's own placeholders after the ID. */
+const THREAD_COMMANDS: Record<string, string[]> = {
+  reply: ['<TEXT>'],
+  read: [],
+  edit: ['<TEXT>'],
+  react: ['<EMOJI>'],
+  label: ['<KEY=VALUE>'],
+  delete: [],
+}
+
+/**
+ * `tasks reply 42`, or `tasks comment 42`: no task verb, but a command a task's thread takes as any
+ * thread does. It says the command that does it, with the ID given, instead of the task verbs' help.
+ */
+function taskThreadCommand(rest: string[]): Failed | undefined {
+  const [verb, ...after] = rest
+  if (verb === undefined || TASK_VERBS.has(verb)) return undefined
+  const other = Object.hasOwn(OTHER_NAMES, verb.toLowerCase()) ? OTHER_NAMES[verb.toLowerCase()]!.argv[0] : undefined
+  const command = Object.hasOwn(THREAD_COMMANDS, verb) ? verb : other
+  if (command === undefined || !Object.hasOwn(THREAD_COMMANDS, command)) return undefined
+  // A word after it is a task's ID, and with none, a lone word may be a channel's to list (`tasks label`), but not one that replies.
+  const given = after[0] !== undefined && !after[0].startsWith('-') ? after[0].replace(/^#/, '') : undefined
+  if (given === undefined && command !== 'reply') return undefined
+  const id = given ?? '<ID>'
+  return usage(`${verb} isn't a command for ${named()} tasks: a task is a thread, and ${command} works on it as on any thread.`, {
+    reason: 'unknown_command',
+    next: [
+      { instruction: command === 'reply' ? "Reply in the task's thread" : `Run ${command} on the task's thread`, argv: [...cli(), command, id, ...THREAD_COMMANDS[command]!] },
+      { instruction: 'See how to use it', argv: [...cli(), command, '--help'] },
+    ],
+  })
+}
+
 /** `tasks`: the list, or what the word after it does to a task. */
 async function tasks(args: string[]): Promise<number> {
   const [verb, ...rest] = args
@@ -3097,7 +3158,11 @@ async function tasks(args: string[]): Promise<number> {
       ]
       if (own.length > 0)
         throw usage(`${ref(target)} becomes a task as it is: ${own.length === 1 ? own[0] : `${own.slice(0, -1).join(', ')} and ${own.at(-1)}`} ${own.length === 1 ? 'is' : 'are'} for a new thread.`, {
-          next: [{ instruction: 'Make it a task as it is', argv: [...cli(), 'tasks', 'create', messageId(target)] }],
+          next: [
+            { instruction: 'Make it a task as it is', argv: [...cli(), 'tasks', 'create', messageId(target)] },
+            // Labels go on a thread that's there with label, whoever started it.
+            ...(flags.label?.length ? [{ instruction: 'Then label it', argv: [...cli(), 'label', messageId(target), ...flags.label] }] : []),
+          ],
         })
       made = await board.tasks.create({ re: messageId(target) }, about)
     } else {
@@ -3229,8 +3294,10 @@ async function tasks(args: string[]): Promise<number> {
   const one = (extra: string | undefined, takes: string) => {
     if (extra !== undefined) throw usage(`tasks ${verb} takes ${takes}: ${extra} is one too many.`)
   }
-  const reason = (what: string) => {
-    const given = rest[1]?.trim()
+  // A note of `-` is read from stdin, as a message's text is: a multi-line result piped in.
+  const note = async () => (rest[1] === '-' ? (await io.stdin()).replace(/\n$/, '') : rest[1])
+  const reason = async (what: string) => {
+    const given = (await note())?.trim()
     if (!given) throw usage(`Missing ${what}, in a line.`, { reason: 'missing_arguments' })
     return given
   }
@@ -3257,14 +3324,15 @@ async function tasks(args: string[]): Promise<number> {
     case 'complete': {
       one(rest[2], 'a task and its result, quoted')
       const held = await heldBy(board, claims, id)
-      const task = await withClaim(claims, id, () => held.complete(rest[1]))
+      const result = await note()
+      const task = await withClaim(claims, id, () => held.complete(result))
       await claims.drop(id)
       printTask(task, 'completed')
       return 0
     }
     case 'fail': {
       one(rest[2], 'a task and a reason, quoted')
-      const why = reason('why it failed')
+      const why = await reason('why it failed')
       const held = await heldBy(board, claims, id)
       const task = await withClaim(claims, id, () => held.fail(why))
       await claims.drop(id)
@@ -3273,7 +3341,7 @@ async function tasks(args: string[]): Promise<number> {
     }
     case 'block': {
       one(rest[2], 'a task and a reason, quoted')
-      const why = reason('what you need from a person')
+      const why = await reason('what you need from a person')
       const hold = flags.kind !== undefined ? { kind: flags.kind } : {}
       // With the claim this run holds, which the hold ends; without one, as the task's owner.
       const stored = await claims.get(id)
@@ -3320,7 +3388,7 @@ async function tasks(args: string[]): Promise<number> {
     default: {
       // cancel
       one(rest[2], 'a task and a reason, quoted')
-      const task = await board.tasks.cancel(id, reason('why'))
+      const task = await board.tasks.cancel(id, await reason('why'))
       // A claim this run held on it ended with it.
       await claims.drop(id)
       printTask(task, 'canceled')
@@ -3329,11 +3397,11 @@ async function tasks(args: string[]): Promise<number> {
   }
 }
 
-/** Which note a board refused as too long, from its words: `result: a task's result is at most 1,000 characters` here, `result should NOT be longer than 1000 characters` on Vercel's. Null for anything else, and off a task's settling. */
+/** Which note a board refused as too long, from its words: `result: a task's result is at most 1,000 characters` here, ``Invalid request: `result` should NOT be longer than 1000 characters.`` on Vercel's. Null for anything else, and off a task's settling. */
 function taskNoteTooLong(said: string): 'result' | 'reason' | null {
   const { command, args } = current
   if (command !== 'tasks' || !['run', 'complete', 'fail', 'block', 'cancel'].includes(args[0] ?? '')) return null
-  const what = /^\s*(result|reason)\b/i.exec(said)?.[1]?.toLowerCase()
+  const what = /^\s*(?:invalid request:\s*)?`?(result|reason)\b/i.exec(said)?.[1]?.toLowerCase()
   if ((what !== 'result' && what !== 'reason') || !/(at most|longer than|too long)/i.test(said)) return null
   return what
 }
@@ -3602,7 +3670,7 @@ function stopped(reason: unknown): Failed {
   // A subcommand that writes is `channels create`'s first word, `sources <key> join`'s second.
   const sub = current.command === 'sources' ? current.args[1] : current.args[0]
   // Every task verb writes: a claim, its renewal, and what settles or changes the task.
-  const writes = WRITES.has(current.command ?? '') || ['create', 'update', 'revoke', 'cancel', 'join'].includes(sub ?? '') || (current.command === 'tasks' && TASK_VERBS.has(sub ?? ''))
+  const writes = WRITES.has(current.command ?? '') || ['create', 'update', 'rename', 'revoke', 'cancel', 'join'].includes(sub ?? '') || (current.command === 'tasks' && TASK_VERBS.has(sub ?? ''))
   return new Failed({
     class: timedOut ? 'timeout' : 'canceled',
     reason: timedOut ? 'timeout' : 'canceled',

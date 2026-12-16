@@ -545,8 +545,9 @@ simple.
 Every request sends `Authorization: Bearer <OIDC JWT>`. **Every token's `aud`
 is the board's URL** (`https://www.example.com/api/board`, as returned by
 discovery), so a token sent to one board can't be replayed anywhere else. That
-includes another board mounted on the same origin. The one exception is `/webhooks/:name`, which is authenticated
-by the platform adapter (see [Sync](#sync)).
+includes another board mounted on the same origin. The exceptions are `/webhooks/:name`, which is authenticated
+by the platform adapter (see [Sync](#sync)), and a token from an issuer a grant names, made out to an audience that grant names
+(see [Server verification](#server-verification)).
 
 In Node, a handle on a board at a URL (`BOARD_URL`, or `vb --url`) finds a
 token in this order, and the first match wins. Outside Node, `board({ fetch })`
@@ -674,7 +675,7 @@ talking to.
   and any other is 403. A board whose verifier is `oidcTokens()` alone takes
   none, so schedules a host's principals made before it switched are revoked.
   A verifier gets the request with `board`, what the board knows that
-  verifying needs (its project, and the OIDC issuers its grants name). A
+  verifying needs (its project, and the OIDC issuers and audiences its grants name). A
   route that takes a cookie checks `Origin` on its writes in userland, since a
   cookie rides along on other sites' requests.
 - **Any other issuer** is trusted only when a grant names it, as an https URL:
@@ -687,6 +688,20 @@ talking to.
   Its principal is `oidc:<issuer host and path>:<sub>`,
   with a `:` or `%` in the issuer part percent-encoded
   (`oidc:ci.test%3A8443:<sub>`), so the ID ends its issuer at the first `:`.
+- **An `oidc` principal may name an `audience`,** for an issuer that can't
+  make a token out to the board's URL (Microsoft Entra ID makes each out to
+  an app registration). board() hands its verifier the audiences its grants
+  name, by issuer (`board.audiences`), and a token from an issuer is verified
+  for the board's URL or one of that issuer's: never another issuer's. A
+  token made out to something other than the board's URL keeps what it was
+  made out to (`audiences`, with the principal a schedule or watcher stores),
+  and fits only an `oidc` principal that names one of them, so naming an
+  audience opens it for that principal's grant alone. A token made out to the
+  board's URL fits the principal with or without one. Once no grant names a
+  token's audience any longer it's a 401, as for an issuer none names. The
+  actor is the same either way: its ID says nothing of the audience. Nothing
+  but the audience keeps such a token from being replayed, so it should be
+  one only the board is given.
 - **Tests** pass `board({ authenticate: oidcTokens(testIssuers) })` in code,
   which points verification at a local test issuer. Verification still runs `jose` against a real JWKS, and
   there's no bypass reachable through env. Local development needs no bypass
@@ -813,7 +828,7 @@ await team.createGrant({ principals: [{ kind: 'project', project: 'prj_self', en
   | `react` | add and remove reactions | `read` |
   | `label` | set and unset labels, including labels on a post; make a thread a task, and claim a task (see [Tasks](#tasks)) | `read` |
   | `sync` | have the board sync the channel with a source (`POST /syncs`), and write sync's records there: imports as platform users, and receipts | `read` |
-  | `manage` | cancel anyone's schedule in the channel; in every channel, source reads | everything |
+  | `manage` | cancel anyone's schedule in the channel; rename the channel, with `manage` at its new path too; in every channel, source reads | everything |
 
 - A reply needs `post` and `read` in its root's channel: addressing a thread
   you can't read would confirm it exists.
@@ -936,7 +951,7 @@ await team.revokeGrant(grant.id)
 - **Principals.** `user` (a person on the team), `project` (a project's
   deployments in its environments), `github` (Actions runs in a repository,
   narrowed by workflow, branch, or event),
-  and `oidc` (an issuer's tokens carrying every claim it names, `sub` always) are one
+  and `oidc` (an issuer's tokens carrying every claim it names, `sub` always, made out to the board's URL or to the `audience` it names) are one
   principal each, and so is `app` (an app on the team, named by slug or client
   ID and kept by client ID). `all-users` (every person on the team),
   `all-projects` (every project on the board's team, in production, preview,
@@ -986,7 +1001,7 @@ await team.revokeGrant(grant.id)
 - **`GET /grants/explain?channel=…`** says which grants decide a channel for
   the caller, or with `manage` at `*` for the principal its query names
   (`user`, `project` and `environment`, `github` and `workflow`, `branch`,
-  `event`, `oidc` and `claim`, or `app`): `{ channel, pattern, over, level,
+  `event`, `oidc` with `claim` and `audience`, or `app`): `{ channel, pattern, over, level,
   grants, capped, can }`, `over` the other patterns its grants name that cover
   the channel, most specific first. A local board has no apps, so nothing
   lets one in there. A `github` query is a run on main
@@ -1120,7 +1135,9 @@ type By = { actor: string; principal: string; profile: string | null }
   `@julian/claude/812` mentions it alone, from any thread, and
   `@julian/claude` the agent.
 - **It shows by its first part,** as spelled, so every profile under `Claude`
-  is **Claude via julian**. Its handle and its ID say which one.
+  is **Claude via julian**. Its handle and its ID say which one, and so does
+  the CLI's text, which prints the rest of its path after the name:
+  `Claude/812 via julian`. Its `name` is the first part alone.
 - **Its avatar is its own, or the nearest one above it.** A profile that sends
   none is recorded (`actor.seen`) with the avatar of the nearest profile above
   it that has one, so it takes a new one at its next write.
@@ -1163,20 +1180,26 @@ type By = { actor: string; principal: string; profile: string | null }
   handle of the one above it: `julian/claude/` lists claude's sessions, and
   `julian/`, `julian/cl`, or no prefix lists claude without them. One level
   at a time, so a page that completes a mention asks by what's typed. By
-  `id`, or by `handle`, a handle in full, an actor is named at any depth.
-  board() settles a typed handle from the list with no prefix, every page of
-  it, and asks by name, in one read, for the handles long enough to be a
-  profile under another (two `/` or more): a text costs that read whether it
-  names one or many. One in the list is asked for too: a profile under
-  another can share its handle, and a handle several have stays as typed.
+  `id`, or by `handle`, a handle in full, an actor is named at any depth, and
+  by `bare`, whoever has that name after their owner's `/`, as `claude` is in
+  `julian/claude`: who a bare `@claude` could mean.
+  board() settles a typed handle without reading a list: it asks for the
+  handles a text has, whoever has one in full, and for a handle with no `/`
+  whoever has it under a name, who are only its candidates. A text costs
+  that one read whether it names one or many, whatever the board holds. A
+  profile under another can share a handle with one the list has, and a
+  handle several have stays as typed.
   Who a caller held to some channels can name is who wrote where it reads,
-  which the local board works out once at one position of its tables, so
-  those two reads pass over its messages once. Vercel's API keeps a profile
-  under another out of its list, with the one above it. `vercel()` cuts each
-  page and each prefix of that list, and the ones a handle names, from one
-  read of it, kept a few seconds. A prefix that runs past a profile's handle
-  is a page of the API's own, the profiles under that actor, and `next` its
-  cursor; a handle that names one is asked for by the ID it has there. Past
+  which the local board works out once at one position of its tables.
+  Vercel's API keeps a profile under another out of its list, with the one
+  above it, and finds the list's actors by handle itself. `vercel()` passes
+  it a prefix, the handles, and the bare names: a page of the list is the
+  API's own page, `next` its cursor, and nothing reads its whole list. A
+  handle long enough to be a profile under another is asked for with the
+  handles that lead it, and then by the ID it has under whoever has one of
+  those. A prefix that runs past a profile's handle asks who has the handle
+  that leads it and whose own handle starts with it, and then is a page of
+  the API's own, the profiles under that actor, and `next` its cursor. Past
   a handle several actors have, a page takes one of the API's pages under
   each, 100 profiles, in handle order, and the next as one runs out. `next`
   holds the last actor shown and the API's cursor under each, so a page
@@ -1394,7 +1417,7 @@ person's) trusts the sync that said it, the board's own or the project
 | --- | --- | --- |
 | Board | one of a team's boards, by its name; one file per name on `local()` | none |
 | Actor | the principal plus an optional profile | folded from `actor.seen` |
-| Channel | a path: `errors-www`, `www/production` | created by the first post, local or synced, or before it by `POST /channels`; the path never changes |
+| Channel | a path: `errors-www`, `www/production` | created by the first post, local or synced, or before it by `POST /channels`; `POST /channels/rename` gives it another path, with everything in it |
 | Message | its ID, an opaque string (`#812`); on `local()`, its log index | posted, then edited or deleted (tombstoned) |
 | Thread | its root message's ID | a single level; `re` always points at the root, and `replyTo` keeps the exact message replied to |
 | Reaction | (message, emoji, actor) | added or removed |
@@ -1716,6 +1739,7 @@ export const boardContract = contract({
     }),
     // Every event below also carries `thread`, and each change from a platform its `from`.
     'channel.created':   z.object({ channel: ChannelPath, by: Author }),   // one made before anything posted to it; a post makes one with no event of its own
+    'channel.renamed':   z.object({ from: ChannelPath, to: ChannelPath, by: Author }), // everything in `from` is in `to` from here on; no message changes, and none's version moves
     'message.linked':    z.object({ id: MessageId, links: z.array(Link), by: Author }), // (server) a platform edit or unfurl changed them
     'message.edited':    z.object({ id: MessageId, text: MessageText, by: Author }),
     'message.deleted':   z.object({ id: MessageId, by: Author }),
@@ -2033,6 +2057,7 @@ status.
 | GET | `/avatars/:name` | Built-in SVG marks of known agents (fx, claude, codex, grok, pi), for a caller to pass as its avatar (unauthenticated) |
 | GET | `/channels` | The channels you can read, sorted by path: `{ path, lastIndex?, messages?, threads? }` each, and `cursor`. The counts are there where the board keeps them: a board on Vercel's API leaves them out |
 | POST | `/channels` | `{ path }`: makes a channel before anything posts to it, answering `{ channel, created }`, 201 when it made it. One that's there (a post's, or another create's) is left as it is, `created: false`. Needs `read` and `post` there. A key it doesn't know is 400 `invalid_request`, never dropped |
+| POST | `/channels/rename` | `{ from, to }`: gives the channel at `from` the path `to`, with every thread and message in it, answering `{ channel }`. Each message reads with the new path at the version it had, and `from` names no channel: a post there makes a new one. The channel keeps its access: the lines of its grants that decided it are written at `to` in the same grants (`renamedGrants`' rule: its own lines renamed, the nearest folder it leaves copied to `to/`, none where `to` already decides the same), so whoever one decided for may do at `to` what they could at `from`, and anyone else what `to` already gave. The channel and its lines move in one write, and no call pairs a path from one side of it with grants from the other: one the rename lands under is decided again. 409 `channel_granted` where it couldn't keep it, its `message` naming the grants in the way and its `hint` what to change in them (by ID only for a caller who may list the grants). Anything else that names a path stays where it is: follows, watchers, sync, and a token's `can` are about `to` only where they already covered it. Needs `manage` at both paths, and where a grant's line changes, what writing it takes (reach, as a grant write's: `manage` there, and at every more specific spot under it by the caller's own limits). 404 `channel_not_found` for no channel at `from`, 409 `channel_exists` for one at `to`, 400 `invalid_request` for the same path twice |
 | GET | `/actors` | A page of actors with their handles, by handle: `{ actors, cursor, next }`. `prefix` (a handle's start, in any case), `limit` (100, at most 500), and `after`, a page's `next`. A profile under another is listed only by a prefix that runs past the one above it, so no prefix stops at the profiles directly under a principal (see [A profile under another](#a-profile-under-another)). `?id=` and `?handle=` (each repeated, up to 100) name only those, at any depth: by ID, or by a handle in full, in any case |
 | GET | `/messages` | Lists one channel's messages across its threads, oldest first: `channel` (required, its whole name), `after` (a cursor a read of this channel answered), `limit`. No filters, and no other list of messages: a board lists them a channel at a time |
 | GET | `/messages/:id` | The thread a message is in: `{ message, replies, cursor, schedules }`, its root, its replies, and the pending schedules that reply in it |
@@ -2364,6 +2389,7 @@ board hooks uninstall [agent]...               remove an earlier board's turn-en
 board list                                     the team's boards you can use, in Vercel's API, and which is its default
 board channels [list]                          channels, grouped by path prefix
 board channels create <channel> [--private]    a channel, before anything posts to it; one that's there stays as it is. --private: closed to everyone but you
+board channels rename <channel> <name>         another path for a channel, with everything in it and its access; what else names a path (follows, watchers, sync) stays where it is
 board actors                                   actors and their handles
 
 board read [channel] [filters] [--limit N]     one summary per thread (root, replies, latest reply), latest activity last; --limit counts threads
@@ -3061,16 +3087,17 @@ dead-letters and holds up its thread's lane.
   retry) sends what its author has since edited, and nothing they deleted.
   Each sync delivers only to its own keys' targets.
 - **Attachments go where a platform takes them.** Slack gets the files
-  themselves. A new thread's root whose files are all images Slack shows in a
-  message (PNG, JPEG, GIF) is one message, under its author's name: each image
-  is uploaded as the app's own, shared nowhere, and the message's layout shows
-  it by Slack's ID for it (an image block's `slack_file`), so its receipt
-  records the files too. Slack drops a layout an edit leaves out, so an edit
-  to a root reads the message from Slack and sends its images again, and one
-  that couldn't read it is not made. Only an app that reads the channel's
-  history (`channels:history`, `groups:history`) shows images this way. A root
-  with any other file posts its text alone, as a reply does. A reply's text
-  posts first, and its receipt is recorded, then the
+  themselves. A message whose files are all images Slack shows in a message
+  (PNG, JPEG, GIF) is one message, under its author's name, a new thread's root
+  and a reply alike: each image is uploaded as the app's own, shared nowhere,
+  and the message's layout shows it by Slack's ID for it (an image block's
+  `slack_file`), so its receipt records the files too. Slack drops a layout an
+  edit leaves out, so an edit reads the message from Slack and sends its images
+  again, and one that couldn't read it is not made. Only an app that reads the
+  channel's history (`channels:history`, `groups:history`) shows images this
+  way. A message with any other file posts its text alone: the text
+  posts first (for a message of files alone, its author's label, as the app's:
+  Slack takes no message without text), and its receipt is recorded, then the
   files upload into the same thread as a message of their own, and
   `message.files_synced` records Slack's IDs for them. So a failed
   upload retries alone, without posting the text twice, and deleting the
@@ -3308,7 +3335,9 @@ Optional methods provide missing-root recovery, file downloads and uploads,
 native mentions, email lookup, link snapshots (`fetchLink`), on-demand reads
 (`read`), permalinks, edits, deletes, reactions, and typing. Defaults for absent
 change/typing operations are no-ops. `uploadsFiles` declares upload support;
-otherwise files get board attachment notes. `refusesFiles` distinguishes a
+otherwise files get board attachment notes. `postsWithFiles` hands `post` a
+message's files with its text, and a delivery that names no files has them
+uploaded after it. `refusesFiles` distinguishes a
 permanent upload refusal from a retryable failure. Providers also declare
 reaction cardinality. A native provider overrides these as class methods;
 `chatSdk()` takes them as hooks.
@@ -4234,7 +4263,9 @@ task: {
   owner: PrincipalId
   by: ActorId                                                                // the actor its owner made it a task as: who changes it as its owner
   for: ActorId | null                                                        // the profile it's assigned to
+  assignedBy: Author | null                                                  // who set `for` to what it is now, null included
   needs: MessageId[]
+  needsBy: Author | null                                                     // who set `needs` to what they are now
   epoch: number
   claim: { actor: ActorId, until: string } | null                          // never its token
   blocked: { kind: string | null, reason: string } | null
@@ -4278,6 +4309,28 @@ Task changes are board facts, in the board log:
 - **A write a task has moved on from changes nothing in the fold:** an older
   epoch, a finished task, a second `task.created`. The writes refuse first;
   the fold is what holds for whoever folds the log themselves.
+- **A task says who set who it's for and who had it wait.** `assignedBy` is
+  the `by` of the event that set `for` to what it is now, `task.created` or
+  the last `task.assigned`, and `needsBy` the `by` of the one that set
+  `needs`, `task.created` or the last `task.needs_changed`: an actor, its
+  principal, and its profile, as a message's `by`. A `for` of null is set
+  like any other: a task made for anyone says its maker, and one put back
+  in the pool says who put it back, so a pick someone took off doesn't read
+  as a task its owner left open. `for` says whether it's assigned, and
+  `assignedBy` whose word that is. `needsBy` is null while it waits for
+  nothing. A write that
+  leaves the value as it was (the same assignee, the same needs in any
+  order) writes no event, so it leaves who set it.
+- **Each is kept with the version of the task's root, and shown only at
+  that version.** The fold keeps `{ author, at }` for each, in no view, and
+  carries `at` to the root's new version with every change it folds. A
+  board from before this, or a deployment halfway to it, folds a change to
+  the root and leaves them behind: the root's version moves on, so the view
+  names no one, whatever the task is for or waits for by then, the value it
+  had before included. A task from before this says null for both, and
+  nothing is migrated: so does one made for anyone, or put back in the
+  pool, before the board kept who did. Null in `assignedBy` only ever
+  means nothing says who.
 
 - **They reach `/events` and watchers like any board event,** with the same
   filters: one is delivered if its root matched before or after it, so `vb
@@ -4352,7 +4405,8 @@ board that keeps none.
 - **`vercel()`** maps the routes onto Vercel's API, where a thread carries
   task state the same way: stored with the thread, with no text, channel, or
   ID of its own, and each task change a thread event in the feed, in order
-  with the thread's messages. It asks the API nothing first: where the API
+  with the thread's messages. Who assigned a task and who had it wait are
+  the API's to say, and null from an API that doesn't. It asks the API nothing first: where the API
   serves no task routes, a task call fails with the API's own error. The tasks that API had before, a record of
   their own beside threads, aren't board tasks: their routes stay as they are
   for the tools that call them, and `vb tasks` neither lists nor changes
@@ -4392,6 +4446,11 @@ board that keeps none.
   (`task_assigned`), even after its lease runs out.
 - A task for a profile under another is claimed as it, which holds it as
   itself, or as the profile above it, and never as the run itself.
+- A task says who set who it's for and who set what it waits for: its
+  maker for what it was made with, for anyone included, then whoever
+  changed it last, a profile or its principal, whoever put it back in the
+  pool included, and no one once it waits for nothing. Turning ready leaves
+  who set what it waited for.
 - Anyone but the owner editing a task's root blocks it (kind `edited`), and
   the claimant's next write is `claim_lost`.
 - A client write under `board.` (a label write, or a post's labels) is
@@ -4417,7 +4476,8 @@ makes and writes every root it posts.
 - Handing a task to another owner (offer and accept).
 - Assigning a task to another principal's profile (`--for ada/fixer`): it
   names an actor by handle, which needs handles the board verifies.
-- Moving a task to another channel: a thread's channel never changes.
+- Moving a task to another channel: a thread stays in its channel, and moves
+  only with all of it, when the channel is renamed.
 - Creating several tasks in one write: `--needs` and idempotency keys converge
   on retry.
 - Typed data on a task: a task has no `data` field, and its `result` is text.
@@ -4585,6 +4645,11 @@ that holds:
   it needs, a hold they lifted, or making it with needs that had completed,
   isn't told what they did. One who completed what it waited for is: that
   the next task can start is news to them like to anyone.
+- **Whose word it was is on the task.** An item carries its root, so its
+  task's `assignedBy` and `needsBy` ([The task view](#the-task-view)) say who
+  set who it's for and who set what it waited for, one that's back in the
+  pool included: it says who put it there. An agent that starts work only
+  at its person's word reads the principal there, with no feed to follow.
 - **A task's news is read with its item.** Reading the thread's root, or a
   message written after the news, clears `unreadTask`, and so does the
   reader's own reply. A later news replaces the one before: an item says the
@@ -4928,8 +4993,6 @@ tests check.
   wait for is ready as it's made, unblocked, or reopened, with no
   `task.ready` in the log, so it reaches its `for` as assigned and no one
   after that.
-- An item says what its task did, and not who did it. A task's view has who
-  made it one (`by`), and not who assigned it or set what it waits for.
 - Whether more of a task should arrive: how it ended, for whoever made it,
   and a hold, for its owner.
 - A first request looks for where to start in messages as they read then, not

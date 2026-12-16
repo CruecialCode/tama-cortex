@@ -114,6 +114,18 @@ describe('the inspector store', () => {
     expect(state.channels.ops).toMatchObject({ messages: 1, threads: 1, lastIndex: 3 })
   })
 
+  it('moves a channel renamed while it is open, with its counts and its messages, each at the version it had', () => {
+    let state = store.applyEvent(start, postedEvent(message(1, { channel: 'ada/notes' })))
+    state = store.applyEvent(state, postedEvent(message(2, { channel: 'ops' })))
+    state = store.applyEvent(state, { cursor: '3', type: 'channel.renamed', createdAt: '', payload: { from: 'ada/notes', to: 'channels/notes', by: { actor: ME, principal: ME, profile: null } } })
+    expect(state.channels).toEqual({
+      ops: { path: 'ops', lastIndex: 2, messages: 1, threads: 1 },
+      'channels/notes': { path: 'channels/notes', lastIndex: 1, messages: 1, threads: 1 },
+    })
+    expect([state.messages['1'], state.messages['2']]).toMatchObject([{ channel: 'channels/notes', version: 1 }, { channel: 'ops', version: 2 }])
+    expect(state.cursor).toBe('3')
+  })
+
   it('shows your changes at once, until the board confirms them', () => {
     let state = store.merge(start, [message(1)])
     state = store.addOp(state, '1', 'a', { kind: 'react', emoji: '+1', remove: false })
@@ -252,7 +264,7 @@ describe('the inspector store', () => {
     message(id, {
       channel: 'work',
       labels: { 'board.task': overrides.state ?? 'ready' },
-      task: { state: 'ready', owner: PRINCIPAL, by: ME, for: null, needs: [], epoch: 0, claim: null, blocked: null, result: null, reason: null, ...overrides },
+      task: { state: 'ready', owner: PRINCIPAL, by: ME, for: null, assignedBy: null, needs: [], needsBy: null, epoch: 0, claim: null, blocked: null, result: null, reason: null, ...overrides },
       ...root,
     }) as store.TaskRoot
   const claimedBy = (actor: string, until: string, epoch = 1): Partial<TaskView> => ({ state: 'claimed', epoch, claim: { actor, until } })
