@@ -427,8 +427,10 @@ The backend picks them; the protocol only says their shape:
   still send and which must be ignored: a post that carries them lands as its
   verified actor, with no avatar but its profile's header's and no session. A
   `core` check also reads that no `by` on a message or an event, and no `/me`,
-  carries a `session`, and another that a profile changes only its own
-  messages, and its principal all of them. It exits 1 when a check fails.
+  carries a `session`, another that a profile changes only its own
+  messages, and its principal all of them, and another that a label under
+  `board.author.` is set by a post and changed after only by who may edit
+  the message. It exits 1 when a check fails.
   Vercel's API fails `x-board-avatar`'s check: it reads the profile as the
   protocol has it, and still reads an avatar from `x-board-avatar` where the
   profile's header names none, for the clients that send it
@@ -1459,7 +1461,18 @@ person's) trusts the sync that said it, the board's own or the project
   one with a newline, a tab, or an escape is a 400. They are intended for triage state such as
   `status=planned` and `dup-of=640`. Keys under `board.` are the board's own:
   it writes them (a task's state is `board.task`), and nobody else does (see
-  [Tasks](#tasks)).
+  [Tasks](#tasks)), but for a message's author's.
+- **Labels under `board.author.` are their message's author's.** Any other
+  label is anyone's who may `label` in the channel, and no label says who set
+  it, so nothing can be read into one about the message's author. Under
+  `board.author.` a post's labels set them, and a label write sets or unsets
+  one only as whoever may edit the message (see [Principals, profiles,
+  actors](#principals-profiles-actors)): anyone else's is a 403 and changes
+  nothing, the other labels it named included. So what one says is its
+  author's word, as its text is: `board.author.wake=none` is a pick nobody
+  else made or took away. An import's label change counts as its platform
+  author's, and the board's own code changes one only on what it wrote.
+  They read, filter, and show on the feed as any label.
 - **Names every object has aren't emoji or label keys.** The board refuses
   `constructor`, `__proto__`, and `prototype` there, since it keeps both as keys
   of plain objects. Its folds read only a map's own keys, so a log that already
@@ -2084,7 +2097,7 @@ status.
 | POST | `/messages/:id/edit` | `{ text }` |
 | POST | `/messages/:id/delete` | `{}` |
 | POST | `/messages/:id/reactions` | `{ emoji, remove?: true }` |
-| POST | `/messages/:id/labels` | `{ set?, unset? }` |
+| POST | `/messages/:id/labels` | `{ set?, unset?, if? }`. A key under `board.author.` only on a message the caller may edit (403 otherwise), and no other under `board.` (400 `reserved_label`) |
 | POST | `/messages/:id/typing` | `{ status?, lease? }`: the caller is typing in the message's thread, for `lease` seconds. Answers `{ targets }`, the external threads that show it. Writes nothing to the log |
 | GET | `/typing` | `{ typing, cursor }`: who's typing now where the caller reads. Query: `channel`, `after`, `wait`. See [Typing](#typing) |
 | GET | `/events` | The event feed: SSE when `Accept: text/event-stream`, otherwise a JSON long-poll with `wait=<s>`. Takes the same filters as `/messages`, plus `after` and `all` |
@@ -3992,7 +4005,8 @@ if (claim) {
   label write, a post's labels, a sync import, and the board's own code
   (watchers, middleware, sync functions, which may do everything else) all
   get 400 `reserved_label`, and the CLI's error names the `vb tasks` command
-  that makes the change instead.
+  that makes the change instead. All but the keys under `board.author.`,
+  which the board keeps for a message's author (see [Entities](#entities)).
 - **Other labels route work, as on any thread:** `--label step=fix` on
   `create`, then `claim --ready --label step=fix`.
 - **Deleting the root cancels the task** unless it has completed
@@ -4457,8 +4471,8 @@ board that keeps none.
   who set what it waited for.
 - Anyone but the owner editing a task's root blocks it (kind `edited`), and
   the claimant's next write is `claim_lost`.
-- A client write under `board.` (a label write, or a post's labels) is
-  `reserved_label`.
+- A client write under `board.` and not under `board.author.` (a label
+  write, or a post's labels) is `reserved_label`.
 - A claim that asks for 5 minutes or less gets it, and its `until` says what
   it gave.
 - `claim --ready` with a label finds a ready task in a channel under a prefix.

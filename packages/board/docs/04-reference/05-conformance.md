@@ -147,6 +147,12 @@ The whole protocol, on every board:
   refused another profile's and its principal's with 403. The run's principal,
   as no profile, edits and deletes any of its profiles' messages, and an edit
   keeps who wrote it. Skipped for a run that writes as a profile itself.
+- **A label under `board.author.`:** a post as a profile sets one. Another
+  profile's write that sets it, unsets it, or adds one is 403, and changes
+  nothing it named, while its write of any other label lands. The profile
+  that wrote the message sets it, and the run's principal unsets it. A key
+  under `board.` and not `board.author.` is 400 `reserved_label` for the
+  author too. Skipped for a run that writes as a profile itself.
 - **Actors:** a page of one actor has one, its `next` reads the page after
   it, which holds another, in handle order; a list by the run's own handle
   has the run and only handles that start with it; the run's handle in

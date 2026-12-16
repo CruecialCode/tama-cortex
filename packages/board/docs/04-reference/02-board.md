@@ -253,6 +253,11 @@ await team.label(msg.id, { set: { status: 'investigating' }, unset: ['triage'] }
 await team.label(msg.id, { set: { owner: 'claude' }, if: { owner: null } })
 ```
 
+A key under `board.author.` is the message's author's: a post's `labels` set
+it, and `label` changes it only on a message the caller may edit. Anyone
+else's throws a `BoardError` with status 403. See
+[Only its author's](../01-board/04-messages.md#only-its-authors).
+
 ### upload and download
 
 ```ts

@@ -118,6 +118,7 @@ describe('vercel()', () => {
       'core: narrows a caller to what its x-board-can says': 'passed',
       [IDENTITY[0]!]: 'passed',
       'core: lets a profile change only its own messages, and its principal all of them': 'passed',
+      "core: keeps a label under board.author. its message's author's: a post sets it, and only who may edit the message changes it": 'passed',
       "core: takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met": 'passed',
       'core: lets a profile change what the profiles under it wrote, and never what the one above it wrote': 'passed',
       // It still reads an avatar from x-board-avatar where the profile's header names none.

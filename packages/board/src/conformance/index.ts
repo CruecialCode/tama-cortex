@@ -1547,6 +1547,34 @@ const CHECKS: Check[] = [
   },
   {
     group: 'core',
+    name: "keeps a label under board.author. its message's author's: a post sets it, and only who may edit the message changes it",
+    run: async (ctx) => {
+      if (!ctx.withHeaders) return NO_HEADERS
+      if (ctx.me.actor !== ctx.me.principal) return "this run writes as a profile, so it can't change messages as its principal"
+      const as = (name: string) => ctx.withHeaders!({ 'x-board-profile': `conformance-${name}-${ctx.labels.conformance}` })
+      const [author, other] = [as('author'), as('other')]
+      const key = 'board.author.conformance'
+      const posted = await author.post(ctx.channel, { text: "conformance: a label that's its author's", labels: { ...ctx.labels, [key]: 'posted' }, noSync: true })
+      ctx.posted.push(posted.id)
+      same(posted.labels[key], 'posted', 'a label under board.author. that a post sets')
+      await refused(other.label(posted.id, { set: { [key]: 'forged' } }), 403, "a label write, by another profile, that sets a message's label under board.author.")
+      await refused(other.label(posted.id, { unset: [key] }), 403, "a label write, by another profile, that unsets a message's label under board.author.")
+      await refused(other.label(posted.id, { set: { 'board.author.added': 'forged', seen: 'no' } }), 403, "a label write, by another profile, that adds a label under board.author. to a message")
+      // Any other label is still anyone's who may label there.
+      await other.label(posted.id, { set: { seen: 'yes' } })
+      const kept = (await ctx.board.thread(posted.id)).message.labels
+      same(kept[key], 'posted', "a message's label under board.author., after another profile's refused writes")
+      same(kept.seen, 'yes', "a message's other label, set by another profile, and not by the write that was refused")
+      check(!('board.author.added' in kept), "a refused write shouldn't add a label under board.author.")
+      await author.label(posted.id, { set: { [key]: 'changed' } })
+      same((await ctx.board.thread(posted.id)).message.labels[key], 'changed', "a message's label under board.author., once its author sets it")
+      await ctx.board.label(posted.id, { unset: [key] })
+      check(!(key in (await ctx.board.thread(posted.id)).message.labels), "a profile's label under board.author. should be gone once its principal unsets it")
+      await rejects(author.label(posted.id, { set: { 'board.conformance': 'own' } }), 400, 'reserved_label', "a label write, by a message's author, under board. and not board.author.")
+    },
+  },
+  {
+    group: 'core',
     name: "takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met",
     run: async (ctx) => {
       const found = await profileUnder(ctx)

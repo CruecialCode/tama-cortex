@@ -66,6 +66,8 @@ const HEADERS = [
   "ignores x-board-avatar, which x-board-profile's avatar parameter replaced",
   'ignores x-board-session: who writes is the principal and its profile',
 ]
+/** The check of a label that's its message's author's, which writes as two profiles and so sends headers too. */
+const AUTHOR_LABELS = "keeps a label under board.author. its message's author's: a post sets it, and only who may edit the message changes it"
 const NO_HEADERS = "this run can't call the board with headers of its own"
 
 /** The checks of a caller narrowed with x-board-can, which a run that can't send the header skips. */
@@ -197,7 +199,7 @@ describe('the conformance kit', () => {
     expect(report.checks.filter((check) => check.status === 'failed')).toEqual([])
     // withHeaders stands in for withCan, so the narrowing checks run too.
     expect(report.checks.filter((check) => [...NARROWED, ...GRANTS_NARROWED].includes(check.name)).map((check) => check.status)).toEqual([...NARROWED, ...GRANTS_NARROWED].map(() => 'passed'))
-    expect(report.checks.filter((check) => [...HEADERS, 'shows no session on a message, its event, or you'].includes(check.name)).map((check) => check.status)).toEqual(Array(5).fill('passed'))
+    expect(report.checks.filter((check) => [...HEADERS, AUTHOR_LABELS, 'shows no session on a message, its event, or you'].includes(check.name)).map((check) => check.status)).toEqual(Array(6).fill('passed'))
     expect(skipped(report)).toEqual([NO_ROLES, NO_APPS, LOCKED_OUT, CROSS_TEAM])
     expect(report).toMatchObject({ ok: true, url: BOARD_URL })
     // Every grant it made is gone, the ones that closed a pattern to everyone included.
@@ -238,6 +240,7 @@ describe('the conformance kit', () => {
       [NARROWED[0], NO_CAN],
       [HEADERS[0], NO_HEADERS],
       [HEADERS[1], NO_HEADERS],
+      [AUTHOR_LABELS, NO_HEADERS],
       ...PATHS.map((name) => [name, NONE_UNDER]),
       ...HEADERS.slice(2).map((name) => [name, NO_HEADERS]),
       OWN_PROFILES,

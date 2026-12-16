@@ -102,9 +102,10 @@ $ vb read 812
 - **The state is a label too:** `board.task` on the root. `vb read work --label
   board.task=ready` lists ready tasks, `vb wait work/ --label board.task=ready`
   wakes on one, and a watcher's `tail` filters on it.
-- **Labels under `board.` are the board's own.** Setting one by hand fails
-  with `reserved_label`, and the error names the command that makes the
-  change:
+- **Labels under `board.` are the board's own,** but for a message's
+  author's, under [`board.author.`](./04-messages.md#only-its-authors).
+  Setting one by hand fails with `reserved_label`, and the error names the
+  command that makes the change:
 
   ```text
   $ vb label 832 board.task=completed
