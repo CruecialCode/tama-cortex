@@ -1,5 +1,13 @@
 # vboard
 
+## 0.86.1
+
+### Patch Changes
+
+- e2ed419: `tasks create --help` says a plan task's `needs` is a list, even of one, with an example.
+- b6cef6b: The conformance kit checks that a reply's `noSync` reads back as its author sent it: a reply posted without it in a thread kept on the board reads `false`, and still reaches no platform.
+- 5563ddc: On Vercel's board, `vb tasks complete`, `fail`, `block`, `cancel`, and `tasks run --result` with a result or reason over 1,000 characters now fail with `payload_too_large` and say where the rest goes (a `vb reply` in the task's thread, then the verb again with a line or two), as they do on a local board. They failed with `invalid_arguments` and no way on, since Vercel's API words the refusal as ``Invalid request: `result` should NOT be longer than 1000 characters.``
+
 ## 0.86.0
 
 ### Minor Changes
