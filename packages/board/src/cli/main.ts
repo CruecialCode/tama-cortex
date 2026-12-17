@@ -326,7 +326,7 @@ function parse(argv: string[]) {
     // `tasks complete --file`: its text is an argument, and - reads it from stdin, where a file can go.
     const piped = elsewhere.name === 'file' && sub.arguments.find((argument) => argument.description?.includes('- reads it from stdin'))
     const instead = piped
-      ? [{ instruction: `Pass the ${piped.name} as an argument, or - to read it from stdin: ${[...cli(), word!, sub.name, positionals[2] ?? '<id>', '-'].join(' ')} < ${elsewhere.value ?? '<path>'}` }]
+      ? [{ instruction: `Pass the ${piped.name} as an argument, or - to read it from stdin: ${commandLine([...cli(), word!, sub.name, positionals[2] ?? '<TASK>', '-'])} < ${commandLine([elsewhere.value ?? '<PATH>'])}` }]
       : []
     throw usage(`Unknown option --${elsewhere.name} for ${named()} ${word} ${sub.name}.`, {
       reason: 'unknown_option',
