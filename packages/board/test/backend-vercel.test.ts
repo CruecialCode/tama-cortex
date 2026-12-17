@@ -118,6 +118,7 @@ describe('vercel()', () => {
       'core: narrows a caller to what its x-board-can says': 'passed',
       [IDENTITY[0]!]: 'passed',
       'core: lets a profile change only its own messages, and its principal all of them': 'passed',
+      "core: keeps a label under board.author. its message's author's: a post sets it, and only who may edit the message changes it": 'passed',
       "core: takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met": 'passed',
       'core: lets a profile change what the profiles under it wrote, and never what the one above it wrote': 'passed',
       // It still reads an avatar from x-board-avatar where the profile's header names none.
@@ -226,6 +227,7 @@ describe('vercel()', () => {
       "sync: takes an edit of a long message in its sync's inbox, under the longest event ID the protocol allows, and refuses a longer one": 'skipped',
       'sync: hands a sync each message change as a match of its @sync watcher': 'skipped',
       'sync: keeps noSync on a post and a reply, so sync sends neither': 'passed',
+      "sync: says what a reply's author sent for its noSync, not what its thread does": 'passed',
     })
     // It leaves the grants as it found them.
     expect([...api.grants.keys()]).toEqual(['g1', 'g2', 'g3'])
@@ -4310,6 +4312,7 @@ describe('vercel()', () => {
       "takes an edit of a long message in its sync's inbox, under the longest event ID the protocol allows, and refuses a longer one": 'passed',
       'hands a sync each message change as a match of its @sync watcher': 'passed',
       'keeps noSync on a post and a reply, so sync sends neither': 'passed',
+      "says what a reply's author sent for its noSync, not what its thread does": 'passed',
       "refuses a caller narrowed with x-board-can sync's records: imports, receipts, and the inbox": 'passed',
     })
   }, 30_000)

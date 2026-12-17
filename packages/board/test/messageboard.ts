@@ -213,6 +213,11 @@ const namesActor = (name: string, id: string): boolean => {
 /** Whether `actor` may change what `by` wrote: its principal did, and when it writes as a profile, as that one or as one above it. */
 const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || isOrUnder(actor.id, by.id))
 
+/** A label under `board.author.`: its message's author's, set with a post and changed after only by who owns the message. */
+const authorLabel = (key: string) => key.startsWith('board.author.')
+/** A label no caller writes: under `board.`, the board's own, but for an author's. */
+const reservedLabel = (key: string) => key.startsWith('board.') && !authorLabel(key)
+
 /**
  * Who a request is: its bearer names a principal, or is a credential `tokens` maps to one. Its
  * profile is what `x-board-profile` names, as board's protocol has it, with its avatar. As Vercel's
@@ -800,8 +805,8 @@ function fakeBoard(shared: Shared, boardId: string) {
       reactions: new Map(),
       // A post's labels commit with it, so its event's message already has them.
       labels: { ...body.labels },
-      // A root kept off every platform keeps its whole thread off, its replies too.
-      ...(body.noSync || thread.messages[0]?.noSync ? { noSync: true } : {}),
+      // Its author's own word. A root kept off every platform keeps its whole thread off itself.
+      ...(body.noSync ? { noSync: true } : {}),
       feedSequence: 0,
       ...(files.length ? { attachments: files.map(({ id, name, type, size }) => ({ id, name, type, size })) } : {}),
       ...(body.schedule ? { schedule: body.schedule } : {}),
@@ -1224,7 +1229,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (body.channel !== undefined) tokenMayIn(actor, 'post', String(body.channel))
     const known = body.channel !== undefined ? channels.find((c) => c.name === body.channel) : channelAt(body.channelId)
     if (known) tokenMay(actor, 'post', known.id)
-    if (Object.keys(body.labels ?? {}).some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+    if (Object.keys(body.labels ?? {}).some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
     // A first message whose embedded block doesn't match the schema it names starts no thread, and makes no channel.
     for (const found of typeof body.text === 'string' && body.text.includes('json#') ? findBlocks(body.text) : []) {
       const schema = found.problem === undefined ? shared.schemaOf(found.id) : undefined
@@ -1574,7 +1579,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (typeof task.text !== 'string' || (!task.text.trim() && !(task.attachments?.length && task.text === '')) || task.text.length > 10_000) throw new Refused(400, 'invalid_message', 'A message is 1 to 10000 characters.')
       const labels = task.labels ?? {}
       if (typeof labels !== 'object' || Object.values(labels).some((value) => typeof value !== 'string')) throw new Refused(400, 'invalid_label')
-      if (Object.keys(labels).some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+      if (Object.keys(labels).some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
       if (Object.keys(labels).length > 16) throw new Refused(400, 'too_many_labels')
       if ((task.for ?? null) !== null && !profileOf(owner, task.for)) throw new Refused(400, 'invalid_for', "A task is assigned to one of its owner's profiles.")
     }
@@ -2541,6 +2546,8 @@ function fakeBoard(shared: Shared, boardId: string) {
         message.changes++
         emit(thread.channelId, { type: body.remove ? 'message.reaction_removed' : 'message.reaction_added', ...ref, emoji: body.emoji, ...through }, author)
       } else if (body.op === 'labels') {
+        // An author's label is the message's author's: an import changes one only as that same platform user.
+        if ([...Object.keys(body.set ?? {}), ...(body.unset ?? [])].some(authorLabel) && by.id !== author.id) throw new Refused(403, 'message_not_owned')
         for (const [label, value] of Object.entries(body.if ?? {})) if ((message.labels[label] ?? null) !== value) throw new Refused(409, 'label_conflict')
         const before = { ...message.labels }
         for (const label of body.unset ?? []) delete message.labels[label]
@@ -2816,7 +2823,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     // Text and mentions narrow by content; labels alone by the message's own labels.
     const byContent = text !== undefined || mentions !== undefined
     if (!byContent && wanted.length === 0) throw new Refused(400, 'invalid_request', 'Search by `text`, `labels`, `mentions`, or more than one of them.')
-    if (!byContent && wanted.some(({ key }) => key.startsWith('board.'))) throw new Refused(400, 'invalid_request', 'Search by a `board.` label needs `text` or `mentions` too.')
+    if (!byContent && wanted.some(({ key }) => reservedLabel(key))) throw new Refused(400, 'invalid_request', 'Search by a `board.` label needs `text` or `mentions` too.')
     const named = channelId !== undefined ? channels.find((c) => c.id === channelId) : channel !== undefined ? channels.find((c) => c.name === channel) : undefined
     if ((channelId !== undefined || channel !== undefined) && (!named || !mayRead(actor, named.id))) throw new Refused(404, 'channel_not_found')
     // A whole board's, or a tree's, is the channels the caller reads: what it can't read never comes back.
@@ -3289,7 +3296,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (again) return { ...again, ...inChannel }
       // A reply's labels commit with it, and take `label` where it's posted.
       if (Object.keys(body.labels ?? {}).length) tokenMay(actor, 'label', thread.channelId)
-      if (Object.keys(body.labels ?? {}).some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+      if (Object.keys(body.labels ?? {}).some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
       return { ...once(actor, body.operationId, () => ({ thread: showThread(thread), message: show(post(actor, thread, body as { text: string; replyTo?: number; clientId?: string; labels?: Record<string, string>; attachments?: string[]; after?: number; noSync?: boolean })) })), ...inChannel }
     }
     if ((found = /^\/threads\/([^/]+)\/messages\/(\d+)(\/delete|\/reactions|\/labels)?$/.exec(rest))) {
@@ -3342,7 +3349,9 @@ function fakeBoard(shared: Shared, boardId: string) {
         const set = (body.set ?? {}) as Record<string, string>
         const unset = (body.unset ?? []) as string[]
         if (unset.some((key) => Object.hasOwn(set, key))) throw new Refused(400, 'invalid_label')
-        if ([...Object.keys(set), ...unset].some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+        if ([...Object.keys(set), ...unset].some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+        // An author's label changes as the message's text does: by who owns the message.
+        if ([...Object.keys(set), ...unset].some(authorLabel) && !owns(actor, message.createdBy)) throw new Refused(403, 'message_not_owned')
         // What the labels must be now, checked with the change: a value, or null for none. A task's `board.task` reads as any label does.
         const current = labelsOf(message)
         for (const [key, want] of Object.entries((body.if ?? {}) as Record<string, string | null>).sort(([a], [b]) => (a < b ? -1 : 1))) {

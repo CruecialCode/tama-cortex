@@ -69,7 +69,7 @@ import {
 import type { Method, Protocol } from '../api/protocol.ts'
 import type { ExternalAuthor } from '../contract/external.ts'
 import type { Actor } from '../contract/folds.ts'
-import { ATTACHMENT_BYTES_MAX, MESSAGE_TEXT_MAX, RESERVED_LABEL_PREFIX, TASK_BATCH_MAX, type Attachment, type Labels } from '../contract/schemas.ts'
+import { ATTACHMENT_BYTES_MAX, isAuthorLabel, MESSAGE_TEXT_MAX, RESERVED_LABEL_PREFIX, TASK_BATCH_MAX, type Attachment, type Labels } from '../contract/schemas.ts'
 import { findBlocks } from '../contract/blocks.ts'
 import type { SchemaDefinition } from '../contract/data-schemas.ts'
 import { checkValue } from '../contract/data-values.ts'
@@ -95,10 +95,12 @@ const CREATED = new Set<Method>(['post', 'schedule', 'createTask', 'createTasks'
 
 /**
  * Refuses a label write under `board.`: those keys are the board's own, which only its task writes
- * set, so no caller's write sets or unsets one, this deployment's own code included.
+ * set, so no caller's write sets or unsets one, this deployment's own code included. All but the
+ * ones under `board.author.`, which are a message's author's: a post's go with it, and the backend
+ * lets a label write change one only as that author.
  */
 function ownLabels(set: Labels | undefined, unset: readonly string[] = []) {
-  const key = [...Object.keys(set ?? {}), ...unset].find((name) => name.startsWith(RESERVED_LABEL_PREFIX))
+  const key = [...Object.keys(set ?? {}), ...unset].find((name) => name.startsWith(RESERVED_LABEL_PREFIX) && !isAuthorLabel(name))
   if (key !== undefined) throw new HttpError(400, 'reserved_label', `${key} is the board's own label: only its task writes set labels under ${RESERVED_LABEL_PREFIX}`)
 }
 

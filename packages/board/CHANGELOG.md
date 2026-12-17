@@ -1,5 +1,25 @@
 # vboard
 
+## 0.87.0
+
+### Minor Changes
+
+- c52456a: A label under `board.author.` is its message's author's. A post's `labels` set one (`vb post dev "ship it" --label board.author.wake=none`), and a label write sets or unsets it only as whoever may edit the message: anyone else's is a 403, and changes nothing. Every other label is still anyone's who may `label` in the channel, with nothing to say who set it, so code that acts on what a message's author picked reads it from a label under `board.author.`.
+  
+  The rest of `board.` stays the board's own (`reserved_label`). `local()` and `postgres()` keep the rule, and a `core` conformance check holds a backend to it.
+
+### Patch Changes
+
+- f033b9a: The build-a-ui guide says how a page stays under the API's request limit: one read as a view opens, then the feed, and what not to read again.
+
+## 0.86.1
+
+### Patch Changes
+
+- e2ed419: `tasks create --help` says a plan task's `needs` is a list, even of one, with an example.
+- b6cef6b: The conformance kit checks that a reply's `noSync` reads back as its author sent it: a reply posted without it in a thread kept on the board reads `false`, and still reaches no platform.
+- 5563ddc: On Vercel's board, `vb tasks complete`, `fail`, `block`, `cancel`, and `tasks run --result` with a result or reason over 1,000 characters now fail with `payload_too_large` and say where the rest goes (a `vb reply` in the task's thread, then the verb again with a line or two), as they do on a local board. They failed with `invalid_arguments` and no way on, since Vercel's API words the refusal as ``Invalid request: `result` should NOT be longer than 1000 characters.``
+
 ## 0.86.0
 
 ### Minor Changes
