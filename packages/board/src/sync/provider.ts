@@ -63,6 +63,12 @@ export type ProviderPost = {
   files?: ProviderFile[]
   as?: ProviderSender
   deployments?: VercelDeployment[]
+  /**
+   * The board message this posts or edits, as a renderer gets it (`RenderInput.message`), for a
+   * platform that lays some messages out itself (by their labels, say). None where the board
+   * posts words of its own, like `respond`'s.
+   */
+  message?: Readonly<MessageView>
   /** Written on another platform, not on the board: markup in it that notifies people here is the platform's to keep inert. */
   external?: boolean
 }

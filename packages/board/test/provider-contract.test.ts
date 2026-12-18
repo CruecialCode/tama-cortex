@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { ChatSyncProvider, type ChatInput } from '../src/sync/chat-provider.ts'
 import { chatSdk } from '../src/sync/chat-sdk.ts'
 import { SyncProvider, type ProviderPost, type Receive, type ResolvedTarget, type SyncContext } from '../src/sync/provider.ts'
-import { channels, mirror, type SyncIn } from '../src/sync/fn.ts'
+import { channels, mirror, render, type SyncFn, type SyncIn } from '../src/sync/fn.ts'
 import { envelope, eventSchema, type SyncResult } from '../src/sync/events.ts'
 import { fakePlatform } from './sync-fixtures.ts'
 import { BOARD_URL, caller, personToken, syncThread, testBoard } from './harness.ts'
@@ -37,8 +37,8 @@ class NativeProvider extends SyncProvider<Event> {
   attempts = 0
   private readonly failDelivery: boolean
 
-  constructor(run: Inbound, options: Options) {
-    super({ platform: 'opaque', canStartThreads: options.starts ?? true }, routed(run))
+  constructor(run: Inbound, options: Options, sync: SyncFn<Event> = routed(run)) {
+    super({ platform: 'opaque', canStartThreads: options.starts ?? true }, sync)
     this.failDelivery = options.failDelivery ?? false
   }
 
@@ -357,5 +357,68 @@ describe('who a post is from', () => {
     await vi.waitFor(() => expect(provider.posts).toHaveLength(2))
     expect(provider.posts[0]!.body.as).toEqual({ name: 'claude via julian', avatar: 'https://vercel.com/api/www/avatar?u=julian&s=64&format=png', attribution: ' via julian' })
     expect(provider.posts[1]!.body.as?.avatar).toBeNull()
+  })
+})
+
+describe('which board message a post is', () => {
+  const sent = (body: ProviderPost) => ({ id: body.message?.id, labels: body.message ? { ...body.message.labels } : undefined, markdown: body.markdown })
+  // A renderer that shows a label, so a label change edits the copy too.
+  const showsState = (inner: Inbound) => render(({ message }) => `[${message.labels.state ?? '-'}] ${message.text}`, routed(inner))
+
+  class EditingProvider extends NativeProvider {
+    edits: { thread: string; message: string; body: ProviderPost }[] = []
+    constructor() {
+      const run: Inbound = async (sync) => { await sync.import('tickets') }
+      super(run, {}, showsState(run))
+    }
+    override async edit(thread: string, message: string, body: ProviderPost) {
+      this.edits.push({ thread, message, body })
+    }
+  }
+
+  it("gives a provider's post and edit the board message they send, with its ID and labels", async () => {
+    const provider = new EditingProvider()
+    const board = testBoard({ sync: { tickets: provider } })
+    const call = caller(board.fetch, await personToken())
+    const root = (await call('POST', '/messages', { channel: 'tickets', text: 'deploy', labels: { card: 'status', state: 'pending' } })).body.message
+    await vi.waitFor(() => expect(provider.posts).toHaveLength(1))
+    const reply = (await call('POST', '/messages', { re: root.id, text: 'step one', labels: { card: 'step' } })).body.message
+    await vi.waitFor(() => expect(provider.posts).toHaveLength(2))
+    expect(provider.posts.map((post) => [post.kind, sent(post.body)])).toEqual([
+      ['channel', { id: root.id, labels: { card: 'status', state: 'pending' }, markdown: '[pending] deploy' }],
+      ['thread', { id: reply.id, labels: { card: 'step' }, markdown: '[-] step one' }],
+    ])
+
+    await call('POST', `/messages/${reply.id}/edit`, { text: 'step one, done' })
+    await vi.waitFor(() => expect(provider.edits).toHaveLength(1))
+    await call('POST', `/messages/${root.id}/labels`, { set: { state: 'passed' } })
+    await vi.waitFor(() => expect(provider.edits).toHaveLength(2))
+    expect(provider.edits.map((edit) => [edit.message, sent(edit.body)])).toEqual([
+      ['sent:2', { id: reply.id, labels: { card: 'step' }, markdown: '[-] step one, done' }],
+      ['sent:1', { id: root.id, labels: { card: 'status', state: 'passed' }, markdown: '[passed] deploy' }],
+    ])
+  })
+
+  it('keeps the board message out of what a Chat SDK adapter is sent', async () => {
+    const fake = recording(fakePlatform('opaque'), {})
+    const edits: unknown[] = []
+    fake.adapter.editMessage = async (threadId, id, message) => {
+      edits.push(message)
+      return { id, threadId, raw: {} }
+    }
+    const provider = new OpaqueChatProvider(fake.adapter, async (sync) => { await sync.import('tickets') }, {})
+    const board = testBoard({ sync: { tickets: provider } })
+    const call = caller(board.fetch, await personToken())
+    const root = (await call('POST', '/messages', { channel: 'tickets', text: 'deploy', labels: { card: 'status' } })).body.message
+    await vi.waitFor(() => expect(fake.posts).toHaveLength(1))
+    await call('POST', '/messages', { re: root.id, text: 'step one' })
+    await vi.waitFor(() => expect(fake.posts).toHaveLength(2))
+    await call('POST', `/messages/${root.id}/edit`, { text: 'deploy, done' })
+    await vi.waitFor(() => expect(edits).toHaveLength(1))
+    expect([...fake.posts.map((post) => post.body), ...edits]).toEqual([
+      { markdown: expect.stringContaining('deploy'), external: false },
+      { markdown: expect.stringContaining('step one'), external: false },
+      { markdown: expect.stringContaining('deploy, done'), external: false },
+    ])
   })
 })
