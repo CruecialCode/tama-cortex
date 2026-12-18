@@ -111,6 +111,9 @@ describe("vb tasks, with the claim it keeps", () => {
     const resulted = await vb(['tasks', 'complete', id, '--result', 'tests pass'])
     expect(resulted).toMatchObject({ code: 2, stdout: '' })
     expect(resulted.stderr).toContain(`Pass the result as an argument:\n    vb tasks complete ${id} 'tests pass'`)
+    // The way out keeps the options it was given, such as the profile it writes as.
+    const elsewhere = await vb(['tasks', 'complete', id, '--result', 'tests pass', '--as', 'fixer'])
+    expect(elsewhere.stderr).toContain(`Pass the result as an argument:\n    vb tasks complete ${id} --as fixer 'tests pass'`)
     expect((await vb(['tasks', 'fail', id, 'flaky', '--label', 'step=fix'])).stderr.split('\n')[0]).toBe('error: Unknown option --label for vb tasks fail.')
     expect(await state(id)).toBe('claimed')
     expect(JSON.parse(await ok(['tasks', 'complete', id, 'green on the third run', '--json']))).toMatchObject({ outcome: 'completed', task: { task: { state: 'completed', result: 'green on the third run' } } })

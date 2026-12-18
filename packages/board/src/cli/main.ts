@@ -325,7 +325,7 @@ function parse(argv: string[]) {
   if (elsewhere) {
     // `tasks complete --result "..."`: the option is named for what this verb takes as an argument.
     const argument = elsewhere.value !== undefined && sub.arguments.find((one) => one.name === elsewhere.name)
-    const instead = argument ? [{ instruction: `Pass the ${argument.name} as an argument`, argv: [...cli(), word!, sub.name, positionals[2] ?? '<TASK>', elsewhere.value!] }] : []
+    const instead = argument ? [{ instruction: `Pass the ${argument.name} as an argument`, argv: rerunWithout([`--${elsewhere.name}`], elsewhere.value!) }] : []
     throw usage(`Unknown option --${elsewhere.name} for ${named()} ${word} ${sub.name}.`, {
       reason: 'unknown_option',
       next: [...instead, { instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
