@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { ChatSyncProvider, type ChatInput } from '../src/sync/chat-provider.ts'
 import { chatSdk } from '../src/sync/chat-sdk.ts'
-import { SyncProvider, type ProviderPost, type Receive, type ResolvedTarget, type SyncContext } from '../src/sync/provider.ts'
+import { SyncProvider, type ProviderPost, type Receive, type RenderInput, type ResolvedTarget, type SyncContext } from '../src/sync/provider.ts'
 import { channels, mirror, render, type SyncFn, type SyncIn } from '../src/sync/fn.ts'
 import { envelope, eventSchema, type SyncResult } from '../src/sync/events.ts'
 import { fakePlatform } from './sync-fixtures.ts'
@@ -19,7 +19,7 @@ const thread = `${channel}:conversation:1`
 const Schema = eventSchema('opaque', 'message')
 type Event = z.infer<typeof Schema>
 type Input = { id: string; kind: 'message'; text: string } | { id: string; kind: 'reaction'; added: boolean }
-type Post = { target: string; kind: ResolvedTarget['kind']; body: ProviderPost }
+type Post<L = unknown> = { target: string; kind: ResolvedTarget['kind']; body: ProviderPost<L> }
 type Options = { starts?: boolean; failCallback?: boolean; failDelivery?: boolean }
 
 const resolve = (target: string): ResolvedTarget => ({
@@ -32,12 +32,12 @@ type Inbound = (sync: SyncIn<Event>) => unknown
 /** `run` for what comes in, and a mirror of `tickets` for what goes out, on the channel named `inbox`. */
 const routed = (run: Inbound, inbox = 'inbox') => channels<Event>({ [inbox]: (sync) => (sync.direction === 'in' ? run(sync) : mirror('tickets')(sync)) })
 
-class NativeProvider extends SyncProvider<Event> {
-  posts: Post[] = []
+class NativeProvider<L = never> extends SyncProvider<Event, L> {
+  posts: Post<L>[] = []
   attempts = 0
   private readonly failDelivery: boolean
 
-  constructor(run: Inbound, options: Options, sync: SyncFn<Event> = routed(run)) {
+  constructor(run: Inbound, options: Options, sync: SyncFn<Event, L> = routed(run)) {
     super({ platform: 'opaque', canStartThreads: options.starts ?? true }, sync)
     this.failDelivery = options.failDelivery ?? false
   }
@@ -55,7 +55,7 @@ class NativeProvider extends SyncProvider<Event> {
 
   override async resolveChannel() { return channel }
   override async resolveTarget(target: string) { return resolve(target) }
-  override async post(target: string, kind: ResolvedTarget['kind'], body: ProviderPost) {
+  override async post(target: string, kind: ResolvedTarget['kind'], body: ProviderPost<L>) {
     if (++this.attempts === 1 && this.failDelivery) throw new Error('temporary delivery failure')
     this.posts.push({ target, kind, body })
     return { thread: kind === 'channel' ? `${target}:conversation:${this.posts.length}` : target, message: `sent:${this.posts.length}` }
@@ -360,65 +360,59 @@ describe('who a post is from', () => {
   })
 })
 
-describe('which board message a post is', () => {
-  const sent = (body: ProviderPost) => ({ id: body.message?.id, labels: body.message ? { ...body.message.labels } : undefined, markdown: body.markdown })
-  // A renderer that shows a label, so a label change edits the copy too.
-  const showsState = (inner: Inbound) => render(({ message }) => `[${message.labels.state ?? '-'}] ${message.text}`, routed(inner))
+describe("a renderer's layout", () => {
+  /** A layout of this platform's own: the state a message's label says, as a badge. */
+  type Badge = { badge: string | null }
+  const badged = ({ message }: RenderInput) => ({ markdown: message.text, layout: { badge: message.labels.state ?? null } })
 
-  class EditingProvider extends NativeProvider {
-    edits: { thread: string; message: string; body: ProviderPost }[] = []
+  class BadgeProvider extends NativeProvider<Badge> {
+    edits: { message: string; body: ProviderPost<Badge> }[] = []
     constructor() {
       const run: Inbound = async (sync) => { await sync.import('tickets') }
-      super(run, {}, showsState(run))
+      super(run, {}, render(badged, routed(run)))
     }
-    override async edit(thread: string, message: string, body: ProviderPost) {
-      this.edits.push({ thread, message, body })
+    override async edit(_thread: string, message: string, body: ProviderPost<Badge>) {
+      this.edits.push({ message, body })
     }
   }
+  const sent = ({ markdown, layout }: ProviderPost<Badge>) => ({ markdown, layout })
 
-  it("gives a provider's post and edit the board message they send, with its ID and labels", async () => {
-    const provider = new EditingProvider()
+  async function setup() {
+    const provider = new BadgeProvider()
     const board = testBoard({ sync: { tickets: provider } })
-    const call = caller(board.fetch, await personToken())
-    const root = (await call('POST', '/messages', { channel: 'tickets', text: 'deploy', labels: { card: 'status', state: 'pending' } })).body.message
-    await vi.waitFor(() => expect(provider.posts).toHaveLength(1))
-    const reply = (await call('POST', '/messages', { re: root.id, text: 'step one', labels: { card: 'step' } })).body.message
-    await vi.waitFor(() => expect(provider.posts).toHaveLength(2))
-    expect(provider.posts.map((post) => [post.kind, sent(post.body)])).toEqual([
-      ['channel', { id: root.id, labels: { card: 'status', state: 'pending' }, markdown: '[pending] deploy' }],
-      ['thread', { id: reply.id, labels: { card: 'step' }, markdown: '[-] step one' }],
-    ])
+    return { provider, board, call: caller(board.fetch, await personToken()) }
+  }
 
-    await call('POST', `/messages/${reply.id}/edit`, { text: 'step one, done' })
+  it('goes to the provider with its markdown, on the first post and on an edit of that copy', async () => {
+    const { provider, call } = await setup()
+    const root = (await call('POST', '/messages', { channel: 'tickets', text: 'deploy', labels: { state: 'pending' } })).body.message
+    await vi.waitFor(() => expect(provider.posts).toHaveLength(1))
+    await call('POST', `/messages/${root.id}/edit`, { text: 'deploy acme-agents' })
     await vi.waitFor(() => expect(provider.edits).toHaveLength(1))
-    await call('POST', `/messages/${root.id}/labels`, { set: { state: 'passed' } })
-    await vi.waitFor(() => expect(provider.edits).toHaveLength(2))
-    expect(provider.edits.map((edit) => [edit.message, sent(edit.body)])).toEqual([
-      ['sent:2', { id: reply.id, labels: { card: 'step' }, markdown: '[-] step one, done' }],
-      ['sent:1', { id: root.id, labels: { card: 'status', state: 'passed' }, markdown: '[passed] deploy' }],
-    ])
+    expect(provider.posts.map((post) => [post.kind, sent(post.body)])).toEqual([['channel', { markdown: 'deploy', layout: { badge: 'pending' } }]])
+    expect(provider.edits.map((edit) => [edit.message, sent(edit.body)])).toEqual([['sent:1', { markdown: 'deploy acme-agents', layout: { badge: 'pending' } }]])
   })
 
-  it('keeps the board message out of what a Chat SDK adapter is sent', async () => {
-    const fake = recording(fakePlatform('opaque'), {})
-    const edits: unknown[] = []
-    fake.adapter.editMessage = async (threadId, id, message) => {
-      edits.push(message)
-      return { id, threadId, raw: {} }
-    }
-    const provider = new OpaqueChatProvider(fake.adapter, async (sync) => { await sync.import('tickets') }, {})
-    const board = testBoard({ sync: { tickets: provider } })
-    const call = caller(board.fetch, await personToken())
-    const root = (await call('POST', '/messages', { channel: 'tickets', text: 'deploy', labels: { card: 'status' } })).body.message
-    await vi.waitFor(() => expect(fake.posts).toHaveLength(1))
-    await call('POST', '/messages', { re: root.id, text: 'step one' })
-    await vi.waitFor(() => expect(fake.posts).toHaveLength(2))
-    await call('POST', `/messages/${root.id}/edit`, { text: 'deploy, done' })
-    await vi.waitFor(() => expect(edits).toHaveLength(1))
-    expect([...fake.posts.map((post) => post.body), ...edits]).toEqual([
-      { markdown: expect.stringContaining('deploy'), external: false },
-      { markdown: expect.stringContaining('step one'), external: false },
-      { markdown: expect.stringContaining('deploy, done'), external: false },
-    ])
+  it('edits the copy when a label change changes its layout alone, and not when it changes neither', async () => {
+    const { provider, call } = await setup()
+    const root = (await call('POST', '/messages', { channel: 'tickets', text: 'deploy', labels: { state: 'pending' } })).body.message
+    await vi.waitFor(() => expect(provider.posts).toHaveLength(1))
+    await call('POST', `/messages/${root.id}/labels`, { set: { owner: 'ada' } })
+    await call('POST', `/messages/${root.id}/labels`, { set: { state: 'passed' } })
+    // The thread's deliveries go in order: the owner's change had its turn before the state's.
+    await vi.waitFor(() => expect(provider.edits).toHaveLength(1))
+    expect(provider.edits.map((edit) => [edit.message, sent(edit.body)])).toEqual([['sent:1', { markdown: 'deploy', layout: { badge: 'passed' } }]])
+  })
+
+  it('stays off a message with files, which goes out as markdown', async () => {
+    const { provider, board, call } = await setup()
+    const uploaded = await board.fetch(new Request(`${BOARD_URL}/attachments`, {
+      method: 'POST', headers: { authorization: `Bearer ${await personToken()}`, 'content-type': 'image/png', 'x-board-filename': 'proof.png' }, body: new Uint8Array([1, 2, 3]),
+    }))
+    const attachment = (await uploaded.json()).attachment
+    await call('POST', '/messages', { channel: 'tickets', text: 'proof', labels: { state: 'passed' }, attachments: [attachment.id] })
+    await vi.waitFor(() => expect(provider.posts).toHaveLength(1))
+    expect(provider.posts[0]!.body.markdown).toContain('proof.png')
+    expect(provider.posts[0]!.body).not.toHaveProperty('layout')
   })
 })
