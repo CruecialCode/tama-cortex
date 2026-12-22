@@ -176,14 +176,24 @@ describe('a memory that cannot be used', () => {
 
   it('gives up on a slow one, and on one that answers nonsense, in one line', async () => {
     memory.state.mode = 'slow'
-    await oneLine(['search', 'x', '--timeout', '300ms'], 'timeout')
+    const started = Date.now()
+    // A recall waits 60s unless told otherwise.
+    await oneLine(['recall', 'x', '--timeout', '300ms'], 'timeout')
+    expect(Date.now() - started).toBeLessThan(45_000)
     memory.state.mode = 'nonsense'
     for (const args of [['search', 'x'], ['status']]) await oneLine(args, 'bad_answer')
   })
 
   it('follows no redirect, which could carry the text anywhere', async () => {
-    memory.state.mode = 'redirect'
-    await oneLine(['recall', 'x'], 'bad_answer')
+    // It stands for another machine, and keeps what reaches it.
+    const other = await fakeMemory()
+    try {
+      Object.assign(memory.state, { mode: 'redirect', elsewhere: other.url })
+      await oneLine(['recall', 'x'], 'bad_answer')
+      expect(other.requests).toEqual([])
+    } finally {
+      await other.close()
+    }
   })
 
   it('sends neither text nor key to an http address off this machine', async () => {

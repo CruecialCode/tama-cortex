@@ -204,6 +204,18 @@ describe('cortex memory sync', () => {
     expect(memory.bank().sessions.has('live-1')).toBe(false)
   })
 
+  it('takes it back when nothing of the log may be sent any more', async () => {
+    const cortex = await cortexOn(memory)
+    const log = claudeLog('live-2')
+    const path = join(cortex.claude, 'projects', '-tmp-made-up', 'live.jsonl')
+    await write(path, jsonl([log.josh('PRIVATE-only ask.')]))
+    await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(memory.bank().sessions.has('live-2')).toBe(true)
+    await appendFile(path, jsonl([log.call('a', 'Read', { file_path: '/tmp/vault/11 Health/week.md' })]))
+    await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(memory.bank().sessions.has('live-2')).toBe(false)
+  })
+
   it('takes only the logs written to since --since', async () => {
     const cortex = await cortexOn(memory)
     const folder = join(cortex.claude, 'projects', '-tmp-made-up')
