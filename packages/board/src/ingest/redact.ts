@@ -145,7 +145,7 @@ const RULES: Rule[] = [
   {
     // Named, and then there it is with no `=` between: a table's cell, backticks, the next line, netrc.
     type: 'secret value',
-    pattern: /((?:password|passwd|passphrase|passcode|requirepass|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential|pin(?: code)?)s?(?![A-Za-z0-9])[^\n\w\[<]{0,12}(?:(?:is|was)[ \t]+)?(?:\n[ \t]*)?)([A-Za-z0-9_!@#$%^&*+=./-]{4,})/gi,
+    pattern: /((?:password|passwd|passphrase|passcode|requirepass|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential|pin(?: code)?)s?(?![A-Za-z0-9])[^\n\w\[<]{0,12}(?:(?:is|was)[ \t]+)?(?:\n[ \t]*)?)(?![A-Za-z_-]{0,40}(?:password|passwd|passphrase|passcode|requirepass|secret|token|credential)\b)([A-Za-z0-9_!@#$%^&*+=./-]{4,})/gi,
     // Only what has a digit in it among its letters, or the digits of a PIN: the rest is prose.
     into: (_, lead, value) => {
       if (!/\d/.test(value!)) return null

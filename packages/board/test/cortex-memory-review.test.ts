@@ -51,6 +51,7 @@ describe('redaction', () => {
     ['a name ending in _pass', `db_pass=${made}`],
     ['pass:', `pass: ${made}`],
     ['requirepass', `requirepass ${made}`],
+    ['a name on the line after another', `pw: [secret]\nrequirepass ${made}`],
   ])('takes out %s', (_, text) => {
     expect(redact(text).text).not.toContain(made)
   })
