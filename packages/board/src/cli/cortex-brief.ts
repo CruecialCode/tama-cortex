@@ -1,3 +1,4 @@
+import { AgentSlug, ModelSlug, WorkstreamSlug } from '../contract/telemetry.ts'
 import { brief as briefOf, briefMarkdown } from '../cortex/brief.ts'
 import { readEntries } from '../cortex/entries.ts'
 import { option } from './commands.ts'
@@ -27,6 +28,11 @@ export const brief: Command = {
     const since = sinceFlag({ flags, usage }, now)
     const known = fromEnvironment()
     const { agent = known.agent, model = known.model, workstream = known.workstream } = flags
+    // A name that fits nothing finds nothing, which reads as nothing to know.
+    for (const [flag, value, shape] of [['agent', agent, AgentSlug], ['model', model, ModelSlug], ['workstream', workstream, WorkstreamSlug]] as const) {
+      const issue = value === undefined ? undefined : shape.safeParse(value).error?.issues[0]
+      if (issue) throw usage(`--${flag}: ${issue.message}.`)
+    }
     const answer = briefOf(await readEntries(client()), { agent, model, workstream, since, now })
     if (flags.json) result(answer)
     else out(briefMarkdown(answer))

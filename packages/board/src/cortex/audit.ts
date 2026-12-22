@@ -78,13 +78,15 @@ export function audit(entries: readonly Entry[], { since, now }: AuditQuery): Au
   const kinds: Audit['kinds'] = {}
   for (const { telemetry } of tagged) kinds[telemetry.kind] = (kinds[telemetry.kind] ?? 0) + 1
   const totals = { posts: posts.length, tagged: tagged.length, untagged: posts.length - tagged.length, agents: agents.length, models: own.size }
-  const indicators = indicatorsOf({ totals, tagged: byAgents, notes, flags, within, sentiment, drifting: alerts.some((alert) => alert.id.startsWith('drift:')) })
+  // The board writes a task's root with no telemetry, so doing work the way the guide says isn't held against anyone.
+  const unsaid = posts.filter((post) => !isTagged(post) && post.task === null).length
+  const indicators = indicatorsOf({ unsaid, totals, tagged: byAgents, notes, flags, within, sentiment, drifting: alerts.some((alert) => alert.id.startsWith('drift:') && alert.level === 'act') })
   return { generated_at: now.toISOString(), since: since ?? null, totals, scoreboard, agents, models, kinds, sentiment, flags: { open, closed: flags.filter((flag) => flag.state !== 'open') }, indicators, alerts }
 }
 
-type Measured = { totals: Audit['totals']; tagged: readonly TaggedEntry[]; notes: readonly TaggedEntry[]; flags: readonly Flag[]; within: (entry: Entry) => boolean; sentiment: Audit['sentiment']; drifting: boolean }
+type Measured = { unsaid: number; totals: Audit['totals']; tagged: readonly TaggedEntry[]; notes: readonly TaggedEntry[]; flags: readonly Flag[]; within: (entry: Entry) => boolean; sentiment: Audit['sentiment']; drifting: boolean }
 
-function indicatorsOf({ totals, tagged, notes, flags, within, sentiment, drifting }: Measured): PairedIndicator[] {
+function indicatorsOf({ unsaid, totals, tagged, notes, flags, within, sentiment, drifting }: Measured): PairedIndicator[] {
   /** `left` and `right` read together, or not at all below `least` of them. */
   const pair = (id: PairedIndicator['id'], label: string, left: PairedIndicator['left'], right: PairedIndicator['right'], least: number, read: () => [Reading, string]): PairedIndicator => {
     const total = left.value + right.value
@@ -104,7 +106,7 @@ function indicatorsOf({ totals, tagged, notes, flags, within, sentiment, driftin
   const delight = delighted + positive
   const wins = notes.filter((post) => post.telemetry.kind === 'model-win').length
   const struggles = notes.length - wins
-  const share = Math.round((100 * totals.untagged) / Math.max(1, totals.posts))
+  const share = Math.round((100 * unsaid) / Math.max(1, totals.tagged + unsaid))
   return [
     pair('progress-and-emergence', 'Progress and open-ended posts', { label: 'Progress', value: progress }, { label: 'Open-ended', value: emergent }, MIN_SAMPLE, () =>
       drifting
@@ -125,11 +127,25 @@ function indicatorsOf({ totals, tagged, notes, flags, within, sentiment, driftin
     pair('wins-and-struggles', 'Model wins and struggles', { label: 'Wins', value: wins }, { label: 'Struggles', value: struggles }, MIN_SAMPLE, () =>
       struggles === 0 ? ['watch', `${wins} wins and no struggles: nobody is saying what goes wrong.`] : ['ok', `${wins} wins and ${struggles} struggles reported.`],
     ),
-    pair('tagged-and-untagged', 'Tagged and untagged posts', { label: 'Tagged', value: totals.tagged }, { label: 'Untagged', value: totals.untagged }, MIN_SAMPLE, () => [
+    pair('tagged-and-untagged', 'Tagged and untagged posts', { label: 'Tagged', value: totals.tagged }, { label: 'Untagged', value: unsaid }, MIN_SAMPLE, () => [
       share > 33 ? 'act' : share > 10 ? 'watch' : 'ok',
       `${share}% of posts don't say which agent and model wrote them.`,
     ]),
   ]
+}
+
+/** The open flags the markdown lists. An agent reads it whole, and `--json` has them all. */
+const FLAGS_SHOWN = 20
+
+/** Drift flags first, then the newest, and what wasn't listed. */
+function openLines(open: readonly Flag[], now: Date): string[] {
+  const drift = (flag: Flag) => Number(flag.entry.telemetry.kind === 'drift-flag')
+  const lines = [...open]
+    .sort((a, b) => drift(b) - drift(a))
+    .slice(0, FLAGS_SHOWN)
+    .map((flag) => bullet(flag.entry, now, `${flag.entry.telemetry.kind} about ${flag.target_agent ?? flag.target_model ?? 'a post'}: `))
+  const left = open.length - lines.length
+  return left > 0 ? [...lines, `- ${left} more: \`cortex search --kind critique\`, and the same for complaint and drift-flag`] : lines
 }
 
 const READINGS: Record<Reading, string> = { ok: 'ok', watch: 'watch', act: 'act', 'not-enough-data': 'not enough data' }
@@ -151,7 +167,7 @@ export function auditMarkdown(audit: Audit): string {
     ],
     ['Agents', audit.agents.map((row) => `- ${row.agent}: ${times(row.posts, 'post')}, ${row.progress} progress, ${row.emergent} open-ended, ${times(row.open_flags, 'open flag')}, last ${age(row.last_at, now)} (${row.models.join(', ')})`)],
     ['Recent friction', audit.sentiment.friction.slice(0, 5).map((entry) => bullet(entry, now, `${entry.telemetry.josh_sentiment}: `))],
-    ['Open flags', audit.flags.open.map((flag) => bullet(flag.entry, now, `${flag.entry.telemetry.kind} about ${flag.target_agent ?? flag.target_model ?? 'a post'}: `))],
+    ['Open flags', openLines(audit.flags.open, now)],
   ]
   const head = `# Cortex audit\n\n${times(totals.posts, 'post')} by ${times(totals.agents, 'agent')} on ${times(totals.models, 'model')}${audit.since ? ` since ${audit.since}` : ''}. ${times(audit.flags.open.length, 'flag')} open, ${audit.flags.closed.length} closed.`
   return [head, ...sections.filter(([, lines]) => lines.length > 0).map(([title, lines]) => `## ${title}\n${lines.join('\n')}`)].join('\n\n')

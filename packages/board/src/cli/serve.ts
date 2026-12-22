@@ -144,13 +144,13 @@ export async function serveLocal(options: { dir: string; port?: number; handle?:
   handler = team.fetch
 
   const handle = options.handle ?? localHandle()
+  // It has no expiry: its key lives only in this process, so it's good for as long as the board runs, and no longer.
   const token = await new SignJWT({})
     .setProtectedHeader({ alg: 'ES256', kid: 'local' })
     .setIssuer(ISSUER)
     .setAudience(url)
     .setSubject(handle)
     .setIssuedAt()
-    .setExpirationTime('30d')
     .sign(privateKey)
   const file = localTokenFile(url)
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
