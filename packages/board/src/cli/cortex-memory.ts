@@ -203,8 +203,10 @@ async function sync(run: Run): Promise<void> {
     } else if (!named && (state.isForgotten(log.id) || (send && (await state.forgottenSince(log.id))))) {
       left.forgotten++
     } else {
-      // More of it is private than when it was last sent: what went then may be part of that, so it all goes again.
-      if (send && before?.session === log.id && log.dropped > before.dropped) await takeBack(log.id)
+      // More of it is private than when it was last sent: what went then may be part of that, so it all goes
+      // again. With no record of the last send, as after a run cut short, anything private in it counts as more.
+      const more = before?.session === log.id ? log.dropped > before.dropped : log.dropped > 0 && there?.has(log.id)
+      if (send && more) await takeBack(log.id)
       if (log.turns.length > 0) {
         const line = lineOf(log)
         add(redacted, log.redacted)

@@ -1,7 +1,7 @@
 // What an independent review of the memory found it got wrong, one case each: a secret or a private note
 // that left the process, a forgotten session that came back, and a key given to whatever held the port.
 // Every "secret" and note is made up and put together here.
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -205,6 +205,20 @@ describe('forgetting', () => {
     memory.bank().documents.set('session:turned-1', 'Opening.')
     await cortex.run(['memory', 'sync', path, '--send'])
     expect(memory.bank().documents.has('session:turned-1')).toBe(false)
+  })
+
+  it('takes back a turn that turned private when there is no record of sending it', async () => {
+    const cortex = await cortexOn(memory)
+    const log = claudeLog('unrecorded-1')
+    const path = join(cortex.home, 'unrecorded.jsonl')
+    const before = [log.josh('Open the notes.'), log.agent('Opening.')]
+    await write(path, jsonl(before))
+    await cortex.run(['memory', 'sync', path, '--send'])
+    // As after a run that was cut short before it wrote down what it sent.
+    await rm(join(cortex.home, '.tama-cortex', 'memory', 'sync.json'))
+    await write(path, jsonl([...before, log.call('a', 'Read', { file_path: '/x/Vault/11 Health/a.md' })]))
+    await cortex.run(['memory', 'sync', path, '--send'])
+    expect(memory.bank().sessions.has('unrecorded-1')).toBe(false)
   })
 
   it('takes back a turn that turned private however its log was named the first time', async () => {
