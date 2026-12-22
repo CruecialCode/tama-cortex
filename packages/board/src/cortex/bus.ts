@@ -116,7 +116,8 @@ type Table = { title: string; write: string; lines: string[]; most: number; rest
 export function busMarkdown(bus: Bus): string {
   const now = new Date(bus.generated_at)
   const { workstream } = bus
-  const only = workstream === null ? '' : ` --workstream ${workstream}`
+  // No one list or search holds all of what these three tables do, so the rest of them is in the data.
+  const data = `cortex bus${workstream === null ? '' : ` ${workstream}`} --json`
   const channel = workstream === null ? 'work/<workstream>' : workChannel(workstream)
   const queue = workstream === null ? 'cortex tasks' : `cortex tasks ${workChannel(workstream)}`
   const task = (row: BusTask, lead: string, most = 160) => `- #${row.id} ${lead}${oneLine(row.text, most)}`
@@ -126,7 +127,7 @@ export function busMarkdown(bus: Bus): string {
       title: 'Announce: standing orders',
       write: '`cortex log "..." --kind decision`, or `--kind scoreboard --status <status>`',
       most: 6,
-      rest: `cortex search --kind decision${only}`,
+      rest: data,
       lines: [
         ...bus.announce.goals.map((line) => scoreLines(line, now)),
         ...bus.announce.decisions.map((one) => bullet(one.entry, now, one.standing === 'disputed' ? 'disputed: ' : '')),
@@ -136,14 +137,14 @@ export function busMarkdown(bus: Bus): string {
       title: 'Assign: who holds what',
       write: '`cortex tasks claim <id>`, then `renew` or `release`',
       most: 8,
-      rest: `${queue} --state claimed`,
+      rest: data,
       lines: bus.assign.map((row) => task(row, row.holder ? `${row.holder} until ${row.until!.slice(0, 16)}Z: ` : `kept for ${row.for}, not claimed: `)),
     },
     {
       title: 'Notes: progress and findings',
       write: '`cortex log "..." --re <task>`',
       most: 6,
-      rest: `cortex search --kind update${only}`,
+      rest: data,
       lines: bus.notes.map((entry) => bullet(entry, now, `${entry.thread === entry.id ? '' : `in #${entry.thread}, `}${entry.telemetry?.kind ?? 'reply'}: `)),
     },
     {

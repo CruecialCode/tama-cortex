@@ -111,7 +111,8 @@ describe('the bus', () => {
     expect(text.length).toBeLessThanOrEqual(BUS_MAX)
     // Every table still shows something, and the count of the rest.
     for (const table of text.split('\n## ').slice(1)) expect(table).toMatch(/\n- #\S+ /)
-    expect(text).toMatch(/- \d+ more: `cortex tasks work\/importer --state claimed`/)
+    // What it names for the rest has the rest: tasks kept for someone are assigned, and no claim lists them.
+    expect(text.match(/^- \d+ more: .*/gm)!.map((line) => line.split(': ')[1])).toEqual(['`cortex bus importer --json`', '`cortex bus importer --json`', '`cortex tasks work/importer --state all`', '`cortex tasks work/importer --state completed`'])
   })
 
   it('says there is nothing yet, table by table, on an empty cortex', () => {
