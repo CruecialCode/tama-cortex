@@ -44,7 +44,9 @@ export type Client = ReturnType<typeof client>
 /** `timeout` is the most one request may take, over the defaults. */
 export function client({ url, key, bank }: Place, { timeout }: { timeout?: number } = {}) {
   const banks = `/v1/default/banks/${encodeURIComponent(bank)}`
-  const nonsense = () => new MemoryError('bad_answer', `What answers at ${url} isn't a Hindsight memory, or not one this can read.`)
+  // Neither says how to set one up or start it: an agent does what an error tells it, and that is the owner's to decide.
+  const absent = () => new MemoryError('memory_not_running', key ? `The memory at ${url} isn't running. Use cortex search, and say so once.` : 'The memory is off: none is set up here. Use cortex search.')
+  const nonsense = () => (key ? new MemoryError('bad_answer', `What answers at ${url} isn't a Hindsight memory, or not one this can read.`) : absent())
   /** Whether what listens there has said, to a request with no key, that it is Hindsight. */
   let known: Promise<void> | undefined
 
@@ -68,7 +70,7 @@ export function client({ url, key, bank }: Place, { timeout }: { timeout?: numbe
       text = await response.text()
     } catch (error) {
       if ((error as Error).name === 'TimeoutError') throw new MemoryError('timeout', `The memory at ${url} didn't answer in time. Try again, or give it longer with --timeout.`)
-      throw new MemoryError('memory_not_running', `No memory is running at ${url}. Start it with scripts/setup-memory.sh --apply, from the cortex's checkout.`)
+      throw absent()
     }
     let json: unknown
     try {

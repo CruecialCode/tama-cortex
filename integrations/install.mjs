@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { LABEL as MEMORY } from './memory/settings.mjs'
 import { agent as launched, bootstrap, domain, HOME, launchctl, listeners as listening, named, plistString, Refusal, tilde, until, writeAtomic } from './shared.mjs'
 
 const HELP = `usage: scripts/install-tama-cortex.sh [--uninstall] [--apply] [options]
@@ -114,7 +115,9 @@ function files(found, key) {
 function block(snippets, port) {
   const source = (path) => readFileSync(join(REPO, 'integrations', path), 'utf8')
   const own = (name) => source(`snippets/${name}.md`).split('\n').filter((line) => !line.startsWith('<!--')).join('\n').trim()
-  const names = [...new Set([...snippets, ...(existsSync(join(HOME, '.t3')) ? ['t3-code'] : [])])]
+  // An agent told of a memory that isn't there would try to put one there. Its LaunchAgent is there while it is set up.
+  const memory = existsSync(join(HOME, 'Library/LaunchAgents', `${MEMORY}.plist`)) ? ['memory'] : []
+  const names = [...new Set([...memory, ...snippets, ...(existsSync(join(HOME, '.t3')) ? ['t3-code'] : [])])]
   const at = port === DEFAULT_PORT ? [] : [`This cortex is on port ${port}: add \`CORTEX_URL=http://127.0.0.1:${port}/api/board\` to that \`export\`.`]
   const text = [START, source('system-instructions/tama-cortex-protocol.md').trim(), '', ...names.map(own), ...at, END].join('\n')
   return Buffer.from(text, 'utf8').toString('latin1')

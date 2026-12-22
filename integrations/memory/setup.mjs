@@ -382,6 +382,7 @@ async function installation(given) {
     chmodSync(at.root, 0o700)
     for (const made of makeSecrets()) say(`made ${made}`)
     const restart = changed || agent()?.pid == null
+    const first = !existsSync(PLIST)
     if (restart) await stopAgent(config)
     // Looked at again, now that ours has stopped.
     const taken = restart ? portBlockers(config) : []
@@ -419,6 +420,7 @@ async function installation(given) {
     for (const line of report(found)) say(line)
     say(`the memory answers on http://127.0.0.1:${port}. Its key is in ${tilde(at.key)}`)
     if (port !== PORT) say(`note: cortex looks on port ${PORT}: export CORTEX_MEMORY_URL=http://127.0.0.1:${port}`)
+    if (first) say('to tell your agents about it, run scripts/install-tama-cortex.sh --apply again')
   }
 
   return { steps, blockers, apply, before: given.llm === undefined ? [] : disclosure(llm) }
@@ -612,6 +614,7 @@ function uninstall() {
       // Its key is gone, so the next install starts with no LLM.
       if (config?.llm) writeAtomic(at.config, `${JSON.stringify({ ...config, llm: null }, null, 2)}\n`, 0o600)
       if (steps.length > 0) say(`removed ${LABEL} and its software`)
+      if (loaded) say('to take it out of what your agents are told, run scripts/install-tama-cortex.sh --apply again')
     },
     after: existsSync(at.data)
       ? [`what was said is kept in ${tilde(at.data)}, with its key and password beside it.`, `installing again finds it. To delete it for good: rm -rf '${at.root}'`]

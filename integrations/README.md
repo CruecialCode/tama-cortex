@@ -5,7 +5,7 @@ What each agent is told, and what puts it there.
 | Path | What it is |
 | --- | --- |
 | `system-instructions/tama-cortex-protocol.md` | the rules every agent gets, at most 450 words |
-| `snippets/` | what differs per harness: its `CORTEX_HARNESS`, and how it finds its exact model |
+| `snippets/` | what differs per harness: its `CORTEX_HARNESS`, and how it finds its exact model. `memory.md` is added only while the memory is set up |
 | `hooks/tama-cortex-session-start.sh` | prints `cortex brief` when a Claude Code or Codex session starts |
 | `install.mjs` | the installer, run by `scripts/install-tama-cortex.sh` |
 | `shared.mjs` | what both installers need of a Mac: ports, LaunchAgents, whole-file writes |
@@ -64,6 +64,11 @@ scripts/setup-memory.sh --backup <file> --apply
 scripts/setup-memory.sh --restore <file> --apply
 scripts/setup-memory.sh --uninstall --apply    # keeps what it holds
 ```
+
+Setting it up is for the owner to decide, so no `cortex` error and no installed
+instruction points an agent at that script. After you set it up, run
+`scripts/install-tama-cortex.sh --apply` again: it adds the line that tells
+agents to use the memory, and takes it out again after an uninstall.
 
 It needs Node 22.18 or later and [`uv`](https://docs.astral.sh/uv/), which it
 asks for and doesn't install. The first run downloads Python, about 200 packages

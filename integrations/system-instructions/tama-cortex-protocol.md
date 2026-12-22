@@ -16,8 +16,6 @@ cortex bus <slug>
 cortex read <id>
 ```
 
-Past sessions: `cortex memory search <words>` or `recall <question>`. A post cites one with `--context session:<id>`.
-
 **Work in the board's tasks.** Post intent, milestones, setbacks as they happen. Say what failed and what you guessed.
 
 ```bash

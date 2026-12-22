@@ -194,6 +194,24 @@ describe('the installer', () => {
     expect(m.calls()).toContain('launchctl bootstrap')
   })
 
+  it('tells agents of the memory only while it is set up', async () => {
+    const m = await lived()
+    mkdirSync(m.at('.t3'))
+    const told = async () => {
+      expect((await m.install('--apply')).code).toBe(0)
+      return ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md'].map((path) => blockIn(m.text(path)))
+    }
+    for (const block of await told()) expect(block).not.toContain('cortex memory')
+    const plist = 'Library/LaunchAgents/com.tama-cortex.memory.plist'
+    m.put(plist, '')
+    for (const block of await told()) {
+      expect(block).toContain('`cortex memory search <words>`')
+      expect(block.split(/\s+/).filter(Boolean).length - 6).toBeLessThanOrEqual(450)
+    }
+    rmSync(m.at(plist))
+    for (const block of await told()) expect(block).not.toContain('cortex memory')
+  })
+
   it('changes nothing but its own block when run again', async () => {
     const m = await lived()
     await m.install('--apply')
@@ -417,6 +435,13 @@ describe('the session hook', () => {
 })
 
 describe('the instructions', () => {
+  it('points no agent at the memory setup, which is for the owner to run', () => {
+    const integrations = join(import.meta.dirname, '../../../integrations')
+    const told = [PROTOCOL, SKILL, ...readdirSync(join(integrations, 'snippets')).map((name) => readFileSync(join(integrations, 'snippets', name), 'utf8'))]
+    expect(told.filter((text) => /setup-memory|--llm/.test(text))).toEqual([])
+    expect(PROTOCOL).not.toContain('cortex memory')
+  })
+
   it('is at most 450 words, and the skill lists every kind of post', () => {
     expect(PROTOCOL.split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(450)
     for (const kind of KINDS) expect(SKILL).toMatch(new RegExp(`\`${kind}\``))

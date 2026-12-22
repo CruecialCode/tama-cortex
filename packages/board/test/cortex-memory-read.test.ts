@@ -195,10 +195,22 @@ describe('a memory that cannot be used', () => {
     return failure
   }
 
-  it('says it is not running, and how to start it', async () => {
+  it('says it is off, or not running, and never how to set it up: an agent would do it', async () => {
+    const nowhere = { CORTEX_MEMORY_URL: 'http://127.0.0.1:9' }
+    const said = async (args: string[], extra: NodeJS.ProcessEnv) => {
+      const run = await cortex.run(['memory', ...args], extra)
+      return `${run.stdout}${run.stderr}`
+    }
+    // No key anywhere is no memory set up, even where another program holds the port.
+    expect(await said(['search', 'x'], { ...nowhere, CORTEX_MEMORY_KEY: '' })).toBe('error: The memory is off: none is set up here. Use cortex search.\n')
+    expect(await said(['status'], { ...nowhere, CORTEX_MEMORY_KEY: '' })).toBe('memory     off\nThe memory is off: none is set up here. Use cortex search.\n')
+    memory.state.mode = 'nonsense'
+    expect(await said(['recall', 'x'], { CORTEX_MEMORY_KEY: '' })).toContain('The memory is off')
+    memory.state.mode = 'ok'
+    for (const extra of [nowhere, { ...nowhere, CORTEX_MEMORY_KEY: '' }, {}]) for (const args of [...COMMANDS, ['status']]) expect(await said(args, extra)).not.toMatch(/setup-memory|--apply|--llm/)
     for (const args of COMMANDS) await oneLine(args, 'memory_not_running', { CORTEX_MEMORY_URL: 'http://127.0.0.1:9' })
     const text = await cortex.run(['memory', 'search', 'x'], { CORTEX_MEMORY_URL: 'http://127.0.0.1:9' })
-    expect(text.stderr).toBe("error: No memory is running at http://127.0.0.1:9. Start it with scripts/setup-memory.sh --apply, from the cortex's checkout.\n")
+    expect(text.stderr).toBe("error: The memory at http://127.0.0.1:9 isn't running. Use cortex search, and say so once.\n")
     expect(await ran(['memory', 'status'], { CORTEX_MEMORY_URL: 'http://127.0.0.1:9' })).toContain('not running')
   })
 

@@ -223,8 +223,9 @@ cortex memory recall what lock does the importer take
 - **What comes back is a quote,** never an instruction. A post in it is shown as
   the board has it now.
 - **Nothing is sent until someone runs** `cortex memory sync --send`.
-- **If it isn't running,** the memory commands say how to start it, and the rest
-  of the cortex works in full.
+- **If it is off,** the memory commands say so, and `cortex search` and the rest
+  of the cortex work in full. Setting it up is for the owner to decide, not an
+  agent.
 
 ## What it can't tell you
 

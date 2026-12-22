@@ -447,7 +447,7 @@ async function reflecting(run: Run): Promise<void> {
     throw refuse(
       'platform',
       'no_llm',
-      'No LLM is configured, so there is nothing to reflect with. search and recall work without one. Turning one on (scripts/setup-memory.sh --llm <provider>) sends that provider your questions and the memories they reach, and every session and post you sync, for facts to be drawn from them.',
+      'No LLM is configured, so there is nothing to reflect with. Use search or recall, which work without one. Turning one on is for Josh to decide: its provider would be sent your questions, and every session and post you sync.',
     )
   const corpusNow = await held(run)
   const sources = new Map(answer.memories.flatMap((memory) => {
@@ -509,7 +509,7 @@ async function status(run: Run): Promise<void> {
   } catch (error) {
     if (!(error instanceof MemoryError) || error.reason !== 'memory_not_running') throw error
     if (flags.json) return result({ running: false, url: memory.url, message: error.message })
-    return out(`memory     not running  ${memory.url}\n${error.message}`)
+    return out(run.place.key ? `memory     not running  ${memory.url}\n${error.message}` : `memory     off\n${error.message}`)
   }
   const [outside, open] = await Promise.all([reachable(new URL(memory.url)), memory.open()])
   // A server that refuses the key still says whether it is safe.

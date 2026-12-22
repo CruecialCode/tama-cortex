@@ -459,6 +459,7 @@ describe('the memory setup', () => {
     const secrets = m.secrets()
     const run = await m.setup('--uninstall', '--apply')
     expect([run.code, run.err]).toEqual([0, ''])
+    expect(run.out).toContain('install-tama-cortex.sh --apply')
     expect(run.out).toContain(`rm -rf '${m.memory}'`)
     expect(existsSync(plistOf(m.home))).toBe(false)
     for (const gone of ['venv', 'postgres', 'model', 'app']) expect(existsSync(join(m.memory, gone))).toBe(false)

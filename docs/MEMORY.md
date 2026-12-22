@@ -167,6 +167,7 @@ started com.tama-cortex.memory
   ok      turns are kept until you delete them
 the memory answers on http://127.0.0.1:4736. Its key is in ~/.tama-cortex/memory/key
 note: cortex looks on port 8888: export CORTEX_MEMORY_URL=http://127.0.0.1:4736
+to tell your agents about it, run scripts/install-tama-cortex.sh --apply again
 ```
 
 By default the API is on `127.0.0.1:8888` and its database on `8889`, and `cortex memory` finds it
@@ -363,7 +364,7 @@ cortex memory reflect what lock does the importer take
 ```
 
 ```text
-error: No LLM is configured, so there is nothing to reflect with. search and recall work without one. Turning one on (scripts/setup-memory.sh --llm <provider>) sends that provider your questions and the memories they reach, and every session and post you sync, for facts to be drawn from them.
+error: No LLM is configured, so there is nothing to reflect with. Use search or recall, which work without one. Turning one on is for Josh to decide: its provider would be sent your questions, and every session and post you sync.
 ```
 
 `reflect` answers in words, which takes an LLM. See [Privacy](#privacy) before
@@ -652,6 +653,7 @@ scripts/setup-memory.sh --uninstall --apply
 
 ```text
 removed com.tama-cortex.memory and its software
+to take it out of what your agents are told, run scripts/install-tama-cortex.sh --apply again
 
 what was said is kept in ~/.tama-cortex/memory/data, with its key and password beside it.
 installing again finds it. To delete it for good: rm -rf '/Users/you/.tama-cortex/memory'
@@ -660,10 +662,13 @@ installing again finds it. To delete it for good: rm -rf '/Users/you/.tama-corte
 ## What fails, and what it looks like
 
 The cortex never depends on the memory: each of these leaves `brief`, `search`,
-`log`, `bus`, and tasks working.
+`log`, `bus`, and tasks working. An agent does what an error tells it, so none of
+these says how to set the memory up or start it: that is for the owner to decide.
+To start one that is set up, run `scripts/setup-memory.sh --apply`.
 
 | What happened | What you see |
 | --- | --- |
+| None is set up | `The memory is off: none is set up here. Use cortex search.` |
 | It isn't running | the first block below, and `cortex memory status` says `not running` |
 | A sandbox blocks local connections, as Codex's default does | the same as not running: run the command with escalated permissions |
 | The key is wrong or missing | the second |
@@ -672,7 +677,7 @@ The cortex never depends on the memory: each of these leaves `brief`, `search`,
 | Another process has the port | the installer names it and changes nothing: the fifth |
 
 ```text
-error: No memory is running at http://127.0.0.1:4736. Start it with scripts/setup-memory.sh --apply, from the cortex's checkout.
+error: The memory at http://127.0.0.1:4736 isn't running. Use cortex search, and say so once.
 ```
 
 ```text
