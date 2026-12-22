@@ -246,7 +246,7 @@ const isOurs = (hook) => typeof hook?.command === 'string' && hook.command.inclu
 
 function parseJson(file, current) {
   const text = current?.toString('utf8') ?? ''
-  const bom = text.startsWith('﻿') ? '﻿' : ''
+  const bom = text.startsWith('\ufeff') ? '\ufeff' : ''
   let value
   try {
     value = text.trim() === '' ? {} : JSON.parse(text.slice(bom.length))
