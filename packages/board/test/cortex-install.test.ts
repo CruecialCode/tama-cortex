@@ -385,6 +385,14 @@ describe('the session hook', () => {
     expect(run.out).toContain('cortex brief --model <your exact model ID>')
   })
 
+  it('gives each T3 thread with no name an ending of its own, and leaves a named one be', async () => {
+    const ending = async (env: NodeJS.ProcessEnv) => /<role>-(\w+)\./.exec((await hook('echo ok', '{}', env)).out)?.[1]
+    expect(await ending({ T3CODE_THREAD_ID: 'mcp:018a893d-d894-4cd1-aa5a-e64b114E7BF6' })).toBe('7bf6')
+    expect(await ending({ T3CODE_THREAD_ID: 'mcp:9d42f7a4-873e-4fd9-8d7a-a220d6cd371f' })).toBe('371f')
+    expect(await ending({ T3CODE_THREAD_ID: 'mcp:9d42f7a4-873e-4fd9-8d7a-a220d6cd371f', CORTEX_AGENT: 'cipher' })).toBeUndefined()
+    expect(await ending({})).toBeUndefined()
+  })
+
   it('leaves out a model name with no version, which the brief would refuse', async () => {
     const run = await hook('echo "asked: $*"', '{"model":"sonnet"}')
     expect(run.out).toContain('asked: brief\n')
