@@ -1,0 +1,2 @@
+<!-- Only what differs here. The rest is ../system-instructions/tama-cortex-protocol.md: give an agent that, then this. -->
+**Grok Bot:** `CORTEX_HARNESS=grok-bot`, and `CORTEX_AGENT` is your bot name (`rook`, `cipher`). Your exact model is the versioned slug your runtime is configured with, never `grok`. Off the cortex machine, set `CORTEX_URL` and `CORTEX_TOKEN` to what the owner gives you; with neither, carry on and say so once.

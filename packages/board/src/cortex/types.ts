@@ -24,7 +24,8 @@ export type Flag = {
 /**
  * A post meant to last, and whether it still holds: `superseded` once a later post replaces it, and
  * `disputed` while more posts contradict it than confirm it. Only an independent agent on another
- * model confirms anything.
+ * model confirms anything, each agent counts once, and only a person disputes or replaces what a
+ * person said.
  */
 export type Knowledge = {
   entry: TaggedEntry

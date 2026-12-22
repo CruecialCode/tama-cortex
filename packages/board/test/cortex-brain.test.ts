@@ -134,6 +134,8 @@ describe('brief', () => {
     const task = (id: string, channel: string, state: 'ready' | 'claimed' | 'completed', held_by: string | null): Entry => ({ ...entry('untagged'), id, channel, task: { state, held_by } })
     const tasks = [task('a', 'work/importer', 'ready', null), task('b', 'work/other', 'claimed', 'local:user:josh+t3-builder'), task('c', 'work/other', 'ready', null), task('d', 'work/importer', 'completed', null)]
     expect(brief(tasks, caller).tasks.map((one) => one.id).sort()).toEqual(['a', 'b'])
+    // The board knows who made one, though its root carries no telemetry.
+    expect(briefMarkdown(brief(tasks, caller))).toContain('(cipher, untagged, 20m ago)')
   })
 
   it('says when work has moved past the last scoreboard', () => {
