@@ -29,7 +29,8 @@ const fail = (text, code = 1) => { process.stderr.write(text + '\\n'); process.e
 const after = (args, name) => args[args.indexOf(name) + 1]
 `
 
-// Postgres and its tools. A database is a line of counts in <data>/db.json.
+// Postgres and its tools. A database is a line of counts in <data>/db.json, written only by what changes
+// it: the supervisor's checks still run after an install returns, and a test may write it meanwhile.
 const POSTGRES = `
 const [tool, ...args] = process.argv.slice(2)
 note(tool, args)
@@ -88,7 +89,7 @@ if (tool === 'initdb') {
     else if (sql.includes('to_regclass')) console.log(db[name].banks === undefined ? 'f' : 't')
     else if (sql.includes('count(*)')) console.log(['banks', 'sessions', 'turns', 'documents'].map((k) => db[name][k]).join('|'))
     else fail('unknown query: ' + sql)
-    save(server.data, db)
+    if (/^(?:create|drop|alter) /.test(sql)) save(server.data, db)
   }
 }
 `
@@ -109,8 +110,10 @@ const server = require('node:http').createServer((req, res) => {
   if (req.url.endsWith('/config')) return send(200, { bank_id: 'tama-cortex', config: { session_retention_days: flag('expires') ? 7 : Number(env.HINDSIGHT_API_SESSION_RETENTION_DAYS) }, overrides: {} })
   if (req.method === 'PUT') {
     const db = JSON.parse(fs.readFileSync(data + '/db.json'))
-    db.hindsight.banks ||= 1
-    fs.writeFileSync(data + '/db.json', JSON.stringify(db))
+    if (!db.hindsight.banks) {
+      db.hindsight.banks = 1
+      fs.writeFileSync(data + '/db.json', JSON.stringify(db))
+    }
   }
   send(200, { banks: [] })
 })
