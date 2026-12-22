@@ -97,9 +97,13 @@ async function lived() {
   made.put('.claude/settings.json', SETTINGS, 0o600)
   made.put('.claude-work/CLAUDE.md', 'line one\r\nline two\r\n')
   made.put('.codex/AGENTS.md', Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x0a]))
+  // Another CODEX_HOME, with instructions of its own and no hooks yet.
+  made.put('.codex-work/AGENTS.md', '# Leads\n')
+  made.put('.codex-work/config.toml', 'model = "gpt-5.4"\n', 0o600)
   made.put('.gemini/GEMINI.md', '')
   // A directory by a Claude-like name that is no config of one.
   made.put('.claude-plugins-cache/index.txt', 'x')
+  made.put('.codex-cache/index.txt', 'x')
   return made
 }
 
@@ -131,11 +135,11 @@ describe('the installer', () => {
       expect(m.tree(/^$/)).toEqual(before)
     }
     const { out } = await m.install()
-    for (const named of ['~/.claude/CLAUDE.md', '~/.claude-work/CLAUDE.md', '~/.codex/AGENTS.md', '~/.gemini/GEMINI.md', '~/.claude/settings.json', '~/.codex/hooks.json', '~/.local/bin/cortex', '~/.local/bin/vb', 'com.tama-cortex.serve', '~/.tama-cortex', `+ ${START}`])
+    for (const named of ['~/.claude/CLAUDE.md', '~/.claude-work/CLAUDE.md', '~/.codex/AGENTS.md', '~/.codex-work/AGENTS.md', '~/.gemini/GEMINI.md', '~/.claude/settings.json', '~/.codex/hooks.json', '~/.codex-work/hooks.json', '~/.local/bin/cortex', '~/.local/bin/vb', 'com.tama-cortex.serve', '~/.tama-cortex', `+ ${START}`])
       expect(out).toContain(named)
     // What it doesn't change, it doesn't print: not your rules, not the tokens in your settings.
     expect(out).not.toMatch(/private rule|s3cret|echo mine/)
-    expect(out).not.toContain('.claude-plugins-cache')
+    expect(out).not.toMatch(/\.claude-plugins-cache|\.codex-cache/)
     expect(m.calls().filter((call) => !call.endsWith(' print'))).toEqual([])
   })
 
@@ -166,6 +170,13 @@ describe('the installer', () => {
     expect(settings.hooks.SessionStart[0]).toEqual({ matcher: 'startup', hooks: [{ type: 'command', command: 'echo mine' }] })
     expect(ours(settings)).toEqual([{ type: 'command', command: `sh '${m.at('.tama-cortex/hooks/' + HOOK)}' claude-code`, timeout: 10 }])
     expect(ours(m.json('.codex/hooks.json'))[0].command).toContain(`' codex`)
+    // A second Codex home is told the same, and Codex trusts a hook home by home.
+    expect(blockIn(m.text('.codex-work/AGENTS.md'))).toBe(blockIn(m.text('.codex/AGENTS.md')))
+    expect(m.text('.codex-work/AGENTS.md').startsWith('# Leads\n')).toBe(true)
+    expect(m.json('.codex-work/hooks.json')).toEqual(m.json('.codex/hooks.json'))
+    expect(m.text('.codex-work/config.toml')).toBe('model = "gpt-5.4"\n')
+    expect(run.out).toContain('CODEX_HOME=~/.codex-work codex')
+    expect(existsSync(m.at('.codex-cache/AGENTS.md'))).toBe(false)
     expect(statSync(m.at('.claude/settings.json')).mode & 0o777).toBe(0o600)
 
     // The backup is the file as it was, no more readable than it was.
