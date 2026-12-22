@@ -189,17 +189,19 @@ async function sync(run: Run): Promise<void> {
       if (send && before?.session) await forget(memory, before.session)
     } else if (!named && state.forgotten.includes(log.id)) {
       left.forgotten++
-    } else if (log.turns.length > 0) {
-      const line = lineOf(log)
-      add(redacted, log.redacted)
-      if (send) {
-        // More of it is private than when it was last sent: what went then may be part of that, so it all goes again.
-        if (before?.session === log.id && log.dropped > before.dropped) await forget(memory, log.id)
-        line.new = await sendLog(memory, log)
-        const at = state.forgotten.indexOf(log.id)
-        if (at !== -1) state.forgotten.splice(at, 1)
+    } else {
+      // More of it is private than when it was last sent: what went then may be part of that, so it all goes again.
+      if (send && before?.session === log.id && log.dropped > before.dropped) await forget(memory, log.id)
+      if (log.turns.length > 0) {
+        const line = lineOf(log)
+        add(redacted, log.redacted)
+        if (send) {
+          line.new = await sendLog(memory, log)
+          const at = state.forgotten.indexOf(log.id)
+          if (at !== -1) state.forgotten.splice(at, 1)
+        }
+        lines.push(line)
       }
-      lines.push(line)
     }
     // The size and time from before the read: a log that grew while it was read is read again.
     if (send && info) {
