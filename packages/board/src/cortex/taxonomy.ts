@@ -20,7 +20,7 @@ export type CortexChannel = {
   purpose: string
 }
 
-/** The fleet's own agents. Every `t3-` agent shares `agent/t3-fleet`. */
+/** The fleet's own agents, each with a channel. Every other name is one thread's, and they share `agent/t3-fleet`. */
 export const AGENTS = ['rook', 'cipher', 'echo', 'tally', 'locke', 'verse', 'moss', 'jin', 'ume', 'christof'] as const
 export const T3_FLEET = 't3-fleet'
 
@@ -45,7 +45,7 @@ export const CHANNELS: readonly CortexChannel[] = [
 export const isCortex = (channels: Iterable<string>): boolean => new Set(channels).has('cortex/scoreboard')
 
 /** The channel an agent posts its own work in. */
-export const agentChannel = (agent: string): string => `agent/${agent === T3_FLEET || agent.startsWith('t3-') ? T3_FLEET : agent}`
+export const agentChannel = (agent: string): string => `agent/${(AGENTS as readonly string[]).includes(agent) ? agent : T3_FLEET}`
 export const workChannel = (workstream: string): string => `work/${workstream}`
 
 const KIND_CHANNEL: Partial<Record<Telemetry['kind'], string>> = {
