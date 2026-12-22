@@ -224,7 +224,7 @@ async function sync(run: Run): Promise<void> {
             left.refused++
             continue
           }
-          state.revive(log.id)
+          await state.revive(log.id)
         }
         lines.push(line)
       }
@@ -308,8 +308,7 @@ async function forgetting(run: Run): Promise<void> {
   if (yes) {
     // Said even of one that isn't here, so that no later sync brings it.
     const state = await readState(home(), run.place)
-    state.forget(id)
-    await state.save()
+    await state.forget(id)
     ;({ pending } = await forget(memory, id))
   }
   if (flags.json) return result({ session: id, removed: yes && found, turns: kept.turns, memories: kept.memories, records: kept.records, pending, traces, citing: citing.map(citation), ...(corpusNow.board === null ? { posts_unknown: corpusNow.why } : {}) })

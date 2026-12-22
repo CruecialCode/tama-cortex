@@ -1,7 +1,7 @@
 // What an independent review of the memory found it got wrong, one case each: a secret or a private note
 // that left the process, a forgotten session that came back, and a key given to whatever held the port.
 // Every "secret" and note is made up and put together here.
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -140,8 +140,7 @@ describe('forgetting', () => {
     const home = await tmp('review-state-')
     const sync = await readState(home, place)
     const forget = await readState(home, place)
-    forget.forget('s-1')
-    await forget.save()
+    await forget.forget('s-1')
     expect(await sync.forgottenSince('s-1')).toBe(true)
     sync.logs.a = { size: 1, mtime: 1, session: 's-2', dropped: 0 }
     await sync.save()
@@ -164,14 +163,16 @@ describe('forgetting', () => {
     expect(memory.bank().sessions.has('gone-1')).toBe(true)
   })
 
-  it('stops a run rather than lose the list of what was forgotten', async () => {
+  it('survives a sync.json that was cut off', async () => {
     const cortex = await cortexOn(memory)
+    const log = claudeLog('cut-1')
+    await write(join(cortex.claude, 'projects', '-tmp-made-up', 'cut.jsonl'), jsonl([log.josh('Forget this.')]))
+    await cortex.run(['memory', 'sync', '--all', '--send'])
+    await cortex.run(['memory', 'forget', 'cut-1', '--yes'])
     await write(join(cortex.home, '.tama-cortex', 'memory', 'sync.json'), '{"cut off')
-    const run = await cortex.run(['memory', 'sync', '--all', '--send'])
-    expect(run.code).not.toBe(0)
-    expect(run.stderr).toContain("can't be read")
-    expect(await readFile(join(cortex.home, '.tama-cortex', 'memory', 'sync.json'), 'utf8')).toBe('{"cut off')
-    expect(memory.requests.filter((request) => request.method === 'POST')).toEqual([])
+    const again = await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(again.stderr).toBe('')
+    expect(memory.bank().sessions.has('cut-1')).toBe(false)
   })
 
   it('takes back what a sync sends of a session forgotten while it was being sent', async () => {
@@ -180,8 +181,7 @@ describe('forgetting', () => {
     await write(join(cortex.claude, 'projects', '-tmp-made-up', 'racing.jsonl'), jsonl([log.josh('Forget this mid-send.')]))
     const front = await inFront(memory, async () => {
       const state = await readState(join(cortex.home, '.tama-cortex'), { url: front.url, key: '', bank: 'tama-cortex' })
-      state.forget('racing-1')
-      await state.save()
+      await state.forget('racing-1')
     })
     const run = await cortex.run(['memory', 'sync', '--all', '--send'], { CORTEX_MEMORY_URL: front.url })
     await front.close()
