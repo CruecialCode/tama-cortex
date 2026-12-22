@@ -2,16 +2,17 @@
 // said, and which tools failed. Each log marks who wrote what in fields of its own, and where those
 // fields don't settle that a person wrote something, it isn't a person's. A tool's input and output
 // are never taken; an input is only looked at for a path into the private vault.
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { namesPrivateVault } from './redact.ts'
 
 export type Event =
   /** Josh's own words. `midTurn` ones came while the agent was still working. */
-  | { type: 'josh'; text: string; at?: string | undefined; midTurn?: boolean }
-  | { type: 'agent'; text: string; model?: string | undefined; at?: string | undefined }
+  | { type: 'josh'; id: string; text: string; at?: string | undefined; midTurn?: boolean }
+  | { type: 'agent'; id: string; text: string; model?: string | undefined; at?: string | undefined }
   /** A prompt that wasn't Josh's: it ends the agent's turn, and nothing is taken from it. */
   | { type: 'prompt' }
-  | { type: 'tool'; name: string; failed: boolean; model?: string | undefined }
+  | { type: 'tool'; id: string; name: string; failed: boolean; model?: string | undefined; at?: string | undefined }
   /** A tool went into the private vault: nothing the agent says in this turn is taken. */
   | { type: 'private' }
   | { type: 'session'; id?: string | undefined; harness?: 'claude-code' | 'codex' | 't3-code' | undefined }
@@ -119,7 +120,10 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
   const queued = new Set<string>()
   const codex = { seen: false, typed: false, model: undefined as string | undefined }
 
+  let number = 0
+
   for await (const line of linesOf(path)) {
+    number++
     if (line === null) yield { type: 'unread' }
     if (!line?.trim()) continue
     let record: Fields
@@ -130,6 +134,10 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
       continue
     }
     const at = word(record.timestamp) ?? word(record.at)
+    // An event's ID, the same each time this log is read: its record's own, or else its line's place and
+    // text. Hashed, since a log can put anything there.
+    let part = 0
+    const id = () => createHash('sha256').update(`${word(record.uuid) ?? `${number}\n${line}`}\n${part++}`).digest('hex').slice(0, 32)
 
     if (typeof record.payload === 'object' && record.payload !== null) {
       const payload = fields(record.payload)
@@ -149,16 +157,16 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
       if (kind === 'UserMessage' || kind === 'user_message') {
         const own = codex.typed ? ownWords(kind === 'UserMessage' ? textOf(item.content) : String(payload.message ?? '')) : null
         if (own === null) yield { type: 'prompt' }
-        else yield { type: 'josh', text: own, at }
+        else yield { type: 'josh', id: id(), text: own, at }
       } else if (kind === 'AgentMessage' || kind === 'agent_message') {
         const text = kind === 'AgentMessage' ? textOf(item.content) : String(payload.message ?? '')
-        if (text.trim()) yield { type: 'agent', text, model: codex.model, at }
+        if (text.trim()) yield { type: 'agent', id: id(), text, model: codex.model, at }
       } else if (kind === 'CommandExecution' || kind === 'McpToolCall' || kind === 'FileChange') {
         // A file change's paths are its keys, and its values what was written.
         if (inVault([item.command, item.arguments, Object.keys(fields(item.changes)), item.cwd])) yield { type: 'private' }
         if (item.status !== 'completed' && item.status !== 'failed') continue
         const name = kind === 'CommandExecution' ? 'shell' : kind === 'FileChange' ? 'apply_patch' : [word(item.server), word(item.tool)].filter(Boolean).join('.') || 'mcp'
-        yield { type: 'tool', name, failed: item.status === 'failed', model: codex.model }
+        yield { type: 'tool', id: id(), name, failed: item.status === 'failed', model: codex.model, at }
       }
       continue
     }
@@ -168,8 +176,8 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
       const role = record.role.toLowerCase()
       if (role === 'user' || role === 'human' || role === 'josh') {
         const own = ownWords(record.text)
-        yield own === null ? { type: 'prompt' } : { type: 'josh', text: own, at }
-      } else if ((role === 'assistant' || role === 'agent') && record.text.trim()) yield { type: 'agent', text: record.text, model: word(record.model), at }
+        yield own === null ? { type: 'prompt' } : { type: 'josh', id: id(), text: own, at }
+      } else if ((role === 'assistant' || role === 'agent') && record.text.trim()) yield { type: 'agent', id: id(), text: record.text, model: word(record.model), at }
       continue
     }
 
@@ -181,12 +189,12 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
       const own = byPerson(record, fields(attachment.origin).kind) ? ownWords(textOf(attachment.prompt)) : null
       if (own === null) continue
       queued.add(own)
-      yield { type: 'josh', text: own, at, midTurn: true }
+      yield { type: 'josh', id: id(), text: own, at, midTurn: true }
     } else if (record.type === 'assistant') {
       if (record.isSidechain === true || record.isApiErrorMessage === true) continue
       const model = message.model === '<synthetic>' ? undefined : word(message.model)
       for (const block of list(message.content)) {
-        if (block.type === 'text' && word(block.text)?.trim()) yield { type: 'agent', text: block.text as string, model, at }
+        if (block.type === 'text' && word(block.text)?.trim()) yield { type: 'agent', id: id(), text: block.text as string, model, at }
         if (block.type !== 'tool_use') continue
         calls.set(String(block.id), { name: String(block.name), model })
         if (inVault(block.input)) yield { type: 'private' }
@@ -198,12 +206,12 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
       for (const result of results) {
         const call = calls.get(String(result.tool_use_id))
         calls.delete(String(result.tool_use_id))
-        if (call && !refused && record.isSidechain !== true) yield { type: 'tool', name: call.name, failed: result.is_error === true, model: call.model }
+        if (call && !refused && record.isSidechain !== true) yield { type: 'tool', id: id(), name: call.name, failed: result.is_error === true, model: call.model, at }
       }
       if (results.length > 0 || record.toolUseResult !== undefined || record.sourceToolUseID !== undefined || record.isMeta === true || record.isSidechain === true) continue
       const own = byPerson(record, fields(record.origin).kind) ? ownWords(textOf(message.content)) : null
       if (own === null) yield { type: 'prompt' }
-      else if (!queued.delete(own)) yield { type: 'josh', text: own, at }
+      else if (!queued.delete(own)) yield { type: 'josh', id: id(), text: own, at }
     }
   }
 }
