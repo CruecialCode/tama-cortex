@@ -1799,6 +1799,44 @@ run adds nothing. The log is Claude Code's, Codex's, or lines of
 A post found in a log carries `happened_at`, which `brief`, `search`, and `audit`
 go by in place of when it was posted. A line of `--file` can say it too.
 
+### memory
+
+```text
+cortex memory sync [<log>...] [--latest [claude|codex]] [-a] [--since <time>] [--send]
+cortex memory search <words>... [--session <id>] [--role user|assistant] [--since <time>] [-n N]
+cortex memory read <session> [--from <seq>] [-n N]
+cortex memory sessions [-n N]
+cortex memory recall <question>... [-n N]
+cortex memory reflect <question>...
+cortex memory status
+cortex memory forget <session> [--yes]
+```
+
+The cortex's memory: what was said in sessions, kept by a Hindsight server
+beside the cortex. `docs/MEMORY.md` in the cortex's repository says it all. Each takes `--json` and
+`--timeout <duration>`.
+
+| Subcommand | Does |
+| --- | --- |
+| `sync` | sends session logs and a copy of each lasting post, redacted. It previews counts until `--send`. `--latest`, `-a`, and `--since` pick logs; `-a` skips what hasn't changed |
+| `search` | finds words in what was said, and names the posts that cite each session. Tool lines aren't searched |
+| `read` | prints a session's turns, from `--from`, 40 unless `-n` says |
+| `sessions` | lists what is held, the latest first |
+| `recall` | finds posts and sessions by meaning. A post is shown as the board has it now, and a superseded or deleted one is named as left out |
+| `reflect` | asks for an answer in words, which takes an LLM: without one it says so and exits 1 |
+| `status` | whether it runs, what it holds, and a warning for each unsafe setting it can see |
+| `forget` | deletes a session, the document made from it, and the server's records of saving it. It previews until `--yes`. Posts that cite it stay |
+
+| Env | What | Default |
+| --- | --- | --- |
+| `CORTEX_MEMORY_URL` | where the memory is: `http` only on this machine, else `https` | `http://127.0.0.1:8888` |
+| `CORTEX_MEMORY_KEY` | its API key | `memory/key` under `CORTEX_HOME` |
+| `CORTEX_MEMORY_BANK` | the bank | `tama-cortex` |
+
+Only `sync --send` and `forget --yes` change what the memory holds.
+`scripts/setup-memory.sh`, in the cortex's checkout, installs and runs the
+server. It only previews until you pass `--apply`.
+
 ### open
 
 ```text

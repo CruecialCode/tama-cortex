@@ -35,9 +35,13 @@ be used. [SPEC.md](../SPEC.md) is the design underneath.
 | labels only a message's author changes | telemetry |
 | the local board | the store: one log on this machine |
 
+Beside it is its memory, a second store of what was said in sessions:
+[MEMORY.md](MEMORY.md).
+
 What the fork adds: telemetry on posts, a set of channels, three readers over the
 log, the `cortex` command, cortex views in the Inspector, session-log ingestion,
-and a protocol with an installer. The board's protocol and storage are unchanged,
+a protocol with an installer, the task bus, and the memory commands and their
+installer. The board's protocol and storage are unchanged,
 and a plain `cortex post` or `cortex reply`, with no telemetry flag, works as before.
 
 It controls nothing. It cannot stop an agent, run a test, or verify who is
@@ -70,6 +74,9 @@ from, and a changed rule applies to the whole history at once.
 | `src/cortex/knowledge.ts` | what a post made of an earlier one |
 | `src/cortex/alerts.ts` | the scoreboard and alerts, shared by brief and audit |
 | `src/cortex/brief.ts`, `src/cortex/audit.ts`, `src/cortex/search.ts` | the three readers |
+| `src/cortex/bus.ts` | the task bus |
+| `src/memory/types.ts` | the boundary with the memory |
+| `src/memory/turns.ts`, `src/memory/send.ts`, `src/memory/join.ts` | what goes to the memory, and what it finds joined with the board |
 | `src/cli/telemetry.ts`, `src/cli/cortex-log.ts`, `src/cli/cortex-bin.ts` | flags and environment to telemetry, posting, finding the cortex |
 
 The contract (`src/contract/telemetry.ts` and `src/cortex/types.ts`) is what
@@ -160,6 +167,24 @@ other flags) and is at most 6,000 characters, because an agent handed everything
 grounds itself on nothing. A cut says how many are left and the command that
 lists them. Each post is flattened to one line with its ID, author, model, and
 age, so its text cannot start a section of its own.
+
+### The task bus
+
+`cortex bus` is what a fleet coordinates by, as five tables: announce
+(scoreboards and standing decisions), assign (who holds which task, until when),
+notes (progress and findings), subtasks (open tasks anyone may claim), and
+landed (finished tasks, their result, and what their threads cite). It is a view:
+a pure function, `bus`, over the posts and the board's own tasks. There are no
+new records, so no table can fall behind. A claim is one conditional write on the
+board's log, so of agents claiming a task at once, one gets it.
+
+### The memory
+
+Hindsight, self-hosted on the same machine, holds each session's turns and a
+copy of each lasting post. The board is never read from it: `cortex memory`
+looks every post it recalls up on the board, and shows it as it stands now.
+Nothing else here calls it, so the cortex works in full with it down. What is
+stored, sent, and forgotten is in [MEMORY.md](MEMORY.md).
 
 ### No stored score
 

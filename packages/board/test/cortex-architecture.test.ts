@@ -1,5 +1,7 @@
-// docs/ARCHITECTURE.md is what an agent reads before it changes the cortex, so a name it gives that
-// isn't there sends the agent after nothing. Every name in code font has to be real.
+// docs/ARCHITECTURE.md is what an agent reads before it changes the cortex, and docs/MEMORY.md what it
+// reads before it trusts the memory, so a name either gives that isn't there sends the agent after
+// nothing. A command, a flag, a path, or a setting they name has to be real.
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,6 +16,7 @@ import { BRIEF_MAX } from '../src/cortex/brief.ts'
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const PACKAGE = resolve(ROOT, 'packages/board')
 const DOC = resolve(ROOT, 'docs/ARCHITECTURE.md')
+const MEMORY = resolve(ROOT, 'docs/MEMORY.md')
 const read = (file: string) => readFileSync(file, 'utf8')
 
 const text = read(DOC)
@@ -73,7 +76,7 @@ describe('docs/ARCHITECTURE.md', () => {
   })
 
   it('links to files and headings that exist', () => {
-    for (const [file, body] of [[DOC, text], [resolve(ROOT, 'README.md'), readme]] as const) {
+    for (const [file, body] of [[DOC, text], [MEMORY, read(MEMORY)], [resolve(ROOT, 'README.md'), readme]] as const) {
       const targets = [...body.matchAll(/\]\((?!https?:)([^)#]+)/g)].map((match) => match[1]!)
       expect(targets.length).toBeGreaterThan(0)
       expect(targets.filter((target) => !existsSync(resolve(dirname(file), target)))).toEqual([])
@@ -110,7 +113,62 @@ describe('docs/ARCHITECTURE.md', () => {
     expect(text).toContain(`Below ${brain.MIN_SAMPLE} posts`)
   })
 
-  it('has no em dash, in itself or in the README', () => {
-    expect([text, readme].filter((body) => body.includes(String.fromCodePoint(0x2014)))).toEqual([])
+  it('has no em dash, in itself, in the memory document, or in the README', () => {
+    expect([text, read(MEMORY), readme].filter((body) => body.includes(String.fromCodePoint(0x2014)))).toEqual([])
+  })
+})
+
+describe('docs/MEMORY.md', () => {
+  const doc = read(MEMORY)
+  const plain = doc.replace(/^```[\s\S]*?^```$/gm, '')
+  const named = [...new Set([...plain.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.replace(/\s+/g, ' ')))]
+  const typed = [...doc.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].flatMap((block) => block[1]!.split('\n')).filter(Boolean)
+  const installer = resolve(ROOT, 'integrations/memory')
+  const help = execFileSync(process.execPath, [resolve(installer, 'setup.mjs'), '--help'], { encoding: 'utf8' })
+
+  it('types only commands, subcommands, and flags there are', () => {
+    const subcommands = new Map(cortex.memory!.spec.subcommands!.map((one) => [one.name, new Set([...one.options.map((option) => option.name), 'json'])]))
+    const wrong = (line: string): boolean => {
+      const words = line.split('#')[0]!.trim().split(/\s+/)
+      const flags = words.filter((word) => /^--[a-z]/.test(word)).map((word) => word.slice(2))
+      if (words[0] === 'scripts/setup-memory.sh') return flags.some((flag) => !help.includes(`--${flag}`))
+      if (words[0] !== 'cortex') return true
+      if (words[1] !== 'memory') return !COMMANDS.has(words[1]!) || flags.some((flag) => !FLAGS.has(flag))
+      // `cortex memory`, then a subcommand and its own flags.
+      return words[2] !== undefined && (!subcommands.has(words[2]) || flags.some((flag) => !subcommands.get(words[2]!)!.has(flag)))
+    }
+    expect(typed.length).toBeGreaterThan(20)
+    expect([...typed, ...named.filter((span) => /^(cortex|scripts\/setup-memory\.sh) /.test(span))].filter(wrong)).toEqual([])
+  })
+
+  it('names files of this repository that are there, and environment variables the code reads', () => {
+    const paths = named.filter((span) => /^(docs|packages|integrations|scripts|skills)\/[^ ]*$/.test(span))
+    expect(paths.length).toBeGreaterThan(3)
+    expect(paths.filter((path) => !there(path))).toEqual([])
+    const code = [...source, ...sources(installer).filter((file) => file.length < 100_000)].join('\n')
+    expect(named.filter((span) => /^(CORTEX|CLAUDE|CODEX)_[A-Z_]+$/.test(span) && !code.includes(span))).toEqual([])
+  })
+
+  it('has every setting the installer changes, with the value it gives', async () => {
+    const { hindsightEnv, layout, PROVIDERS } = (await import(resolve(installer, 'settings.mjs'))) as {
+      hindsightEnv(at: object, config: object): Record<string, string>
+      layout(root: string): object
+      PROVIDERS: Record<string, { host?: string; model: string }>
+    }
+    const set = hindsightEnv(layout('/memory'), { port: 8888, dbPort: 8889, llm: null })
+    /** What every process starts with, which is no setting of Hindsight's. */
+    const base = new Set(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL'])
+    /** Where this install keeps a file, and the port and name it is given: told of in the text around the table. */
+    const ours = /_(PATH|NAME_OR_PATH|KEY_FILE)$|^(PGPASSFILE|HINDSIGHT_API_PORT|HINDSIGHT_API_WORKER_ID)$/
+    expect(Object.keys(set).filter((name) => !base.has(name) && !ours.test(name) && !named.includes(name))).toEqual([])
+    const rows = [...doc.matchAll(/^\| `(HINDSIGHT_API_[A-Z_]+)` \|[^|]*\| `([^`]+)`[^|]*\|/gm)]
+    expect(rows.length).toBeGreaterThan(5)
+    for (const [, name, value] of rows) expect([name, set[name!]]).toEqual([name, value])
+    // Who each LLM sends to, and the model asked.
+    for (const [name, { host, model }] of Object.entries(PROVIDERS)) {
+      const row = doc.split('\n').find((line) => line.startsWith('| `') && line.includes(`\`${name}\``))
+      expect(row, name).toContain(model)
+      if (host) expect(row, name).toContain(host)
+    }
   })
 })
