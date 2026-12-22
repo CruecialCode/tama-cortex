@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { readSession } from '../src/ingest/session.ts'
 import { namesPrivateVault, redact } from '../src/ingest/redact.ts'
 import { client } from '../src/memory/client.ts'
+import { placeOf } from '../src/memory/place.ts'
 import { readState } from '../src/memory/state.ts'
 import { readLog } from '../src/memory/turns.ts'
 import { tmp, useBoard } from './cli-harness.ts'
@@ -236,6 +237,12 @@ describe('a memory that lost what it was sent', () => {
 })
 
 describe('the key', () => {
+  it('is not sent through a proxy that the node flag turns on', async () => {
+    const home = await tmp('review-proxy-')
+    const env = { CORTEX_MEMORY_URL: 'http://127.0.0.1:8888', HTTP_PROXY: 'http://203.0.113.9:3128', NODE_OPTIONS: '--use-env-proxy' }
+    await expect(placeOf(home, env)).rejects.toThrow('Nothing was sent')
+  })
+
   it('is not given to whatever else holds the port', async () => {
     const seen: (string | undefined)[] = []
     const stranger = createServer((request, response) => {
