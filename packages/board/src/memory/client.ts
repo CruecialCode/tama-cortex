@@ -45,9 +45,14 @@ export type Client = ReturnType<typeof client>
 export function client({ url, key, bank }: Place, { timeout }: { timeout?: number } = {}) {
   const banks = `/v1/default/banks/${encodeURIComponent(bank)}`
   const nonsense = () => new MemoryError('bad_answer', `What answers at ${url} isn't a Hindsight memory, or not one this can read.`)
+  /** Whether what listens there has said, to a request with no key, that it is Hindsight. */
+  let known: Promise<void> | undefined
 
   /** The status and the JSON of one request. `auth: false` leaves the key behind, to see whether it's asked for. */
   async function send(method: string, path: string, body?: unknown, { auth = true, most = body === undefined ? READ : SLOW_WRITE } = {}) {
+    // Another program can hold the port while the memory is down. It is asked who it is before it is given
+    // the key or a word of what was said.
+    if (auth) await (known ??= identify())
     let status: number
     let text: string
     try {
@@ -72,6 +77,11 @@ export function client({ url, key, bank }: Place, { timeout }: { timeout?: numbe
       throw nonsense()
     }
     return { status, json }
+  }
+
+  async function identify(): Promise<void> {
+    const { status, json } = await send('GET', '/version', undefined, { auth: false })
+    if (status !== 200 || typeof (json as { api_version?: unknown } | null)?.api_version !== 'string') throw nonsense()
   }
 
   const detailOf = (json: unknown): string => {

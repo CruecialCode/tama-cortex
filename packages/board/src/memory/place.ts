@@ -23,7 +23,8 @@ function address(raw: string, env: NodeJS.ProcessEnv): string {
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isThisMachine(url.hostname)))
     throw new MemoryError('unsafe_address', `Nothing was sent: ${shown(url)} is not this machine, and only https keeps the key and the text private on the way there.`)
   // Newer Node sends even this machine's requests to a proxy the environment names, key and all.
-  const proxied = env.NODE_USE_ENV_PROXY && (env.HTTP_PROXY || env.http_proxy) && !(env.NO_PROXY ?? env.no_proxy ?? '').split(',').includes(url.hostname)
+  const asked = env.NODE_USE_ENV_PROXY || [env.NODE_OPTIONS ?? '', ...process.execArgv].some((option) => option.includes('--use-env-proxy'))
+  const proxied = asked && (env.HTTP_PROXY || env.http_proxy) && !(env.NO_PROXY ?? env.no_proxy ?? '').split(',').includes(url.hostname)
   if (url.protocol === 'http:' && proxied) throw new MemoryError('unsafe_address', `Nothing was sent: HTTP_PROXY would carry it off this machine. Add ${url.hostname} to NO_PROXY.`)
   return shown(url)
 }

@@ -22,14 +22,42 @@ export const said = (found: Found): string =>
 // note's number under a vault (`vault/11 Health/`, `11.02`), or by both words together.
 const VAULT = [
   /(?:^|[/\\])10-19(?!\d)/,
-  /(?<![\d.])10-19(?:[ _.-]+[\p{L}&][\p{L}&' _-]{0,40})?[/\\]/u,
-  /\bvault\b[^\n]{0,80}?(?<![\d.])(?:10-19|1[1-9]\.\d\d)(?!\d)/i,
-  /(?<![\d.])10-19(?!\d)[^\n]{0,40}?\bvault\b/i,
+  /(?<![\d.]|\d-)10-19(?:[ _.-]+[\p{L}&][\p{L}&' _-]{0,40})?[/\\]/u,
+  /\bvault\b[^\n]{0,80}?(?<![\d.]|\d-)(?:10-19|1[1-9]\.\d\d)(?!\d)/i,
+  /(?<![\d.]|\d-)10-19(?!\d)[^\n]{0,40}?\bvault\b/i,
   /\bvault[/\\](?:[^/\\\n]+[/\\])?1[1-9](?:[ _.-]|%20)/i,
 ]
 
+/** `text` with the ways a shell and a URL write a space or a slash undone, so that one path reads as itself. */
+const unescaped = (text: string) => text.replace(/%2f|%5c/gi, '/').replace(/%20/g, ' ').replace(/\\+ /g, ' ')
+
 /** Whether `text` names a path in the private area of a vault. What does is dropped whole. */
-export const namesPrivateVault = (text: string): boolean => VAULT.some((pattern) => pattern.test(text))
+export const namesPrivateVault = (text: string): boolean => {
+  const plain = unescaped(text)
+  return VAULT.some((pattern) => pattern.test(text) || pattern.test(plain))
+}
+
+// Inside a vault a path need not name it: `11 Health/` is private there, and a plain heading elsewhere.
+const WITHIN = [/(?:^|["'`\s=:(\[,{/\\])1[1-9](?:\*|(?:\.\d\d|[ _.-]+\p{L}[^"'`\n/\\]{0,60})[/\\*])/u, /(?:^|["'`\s=:(\[,{/\\])1[1-9](?:\.\d\d[ _.-]|[ _-]\p{Lu})/u]
+
+/** Whether `text`, from a tool or a session that is in a vault, points into its private area by a relative path. */
+export const namesWithinVault = (text: string): boolean => {
+  const plain = unescaped(text)
+  return WITHIN.some((pattern) => pattern.test(plain))
+}
+
+// A line of a tool's result that is a path to a private note, as a search of everything gives one. A file
+// that only speaks of such a path has it further along the line, and is not one.
+const LISTED = [
+  /^(?:[~/.][^"'`\n]{0,200}?|[^\s"'`(]{0,200}[/\\])?\bvault[/\\](?:[^/\\\n"'`]{1,80}[/\\]){0,3}(?:10-19|1[1-9](?:\.\d\d)?)[ _.-]/imu,
+  /^(?:[~/.][^"'`\n]{0,200}[/\\])?10-19[ _.-]\p{L}[^/\\\n"'`]{0,40}[/\\]/mu,
+]
+
+/** Whether a tool's result lists a note in the private area of a vault. */
+export const listsPrivateNote = (text: string): boolean => {
+  const plain = unescaped(text)
+  return LISTED.some((pattern) => pattern.test(plain))
+}
 
 /** A value that says nothing secret: a number, a type's name, a reference to somewhere else, or a placeholder. */
 const HARMLESS = /^(?:\d{1,7}(?:\.\d+)?[kKmMs%]?|true|false|yes|no|on|off|null|undefined|none|string|number|boolean|required|optional|bearer|basic|token|\$\{?\w+\}?|process\.env\.\w+|<[^>]*>|\.{3}|\*+|\[[a-z -]+\])[.:!?]*$/i
@@ -40,7 +68,7 @@ const harmless = (value: string) => {
 }
 
 // Every repeat that could run on is bounded: a message can hold a megabyte of base64.
-const SECRET_NAME = '[\\w.-]{0,60}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|pwd)[\\w.-]{0,60}'
+const SECRET_NAME = '[\\w.-]{0,60}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|pwd|[_-](?:pass|pw)(?![a-z]))[\\w.-]{0,60}'
 const VALUE = '\\[[a-z -]+\\]|\\\\?"[^"\\n]*"|\'[^\'\\n]*\'|`[^`\\n]*`|[^\\s"\'`,;&<>(){}\\[\\]]+'
 
 type Rule = {
@@ -94,7 +122,14 @@ const RULES: Rule[] = [
     pattern: new RegExp(`(--(?:password|token|secret|api-key|apikey|client-secret|auth-token)(?:=|[ \\t]+))(${VALUE})`, 'gi'),
     into: (_, flag, value) => (harmless(value!) || value!.startsWith('-') ? null : `${flag}[secret]`),
   },
-  { type: 'secret value', pattern: /((?:^|[ \t])(?:-u|--user)[ \t]+)([^\s:"']+:[^\s"']+)/g, into: (_, flag) => `${flag}[secret]` },
+  // curl's `-u name:password`, however it is spelled. `date -u +%H:%M` names no user.
+  { type: 'secret value', pattern: /((?:^|\s)(?:-u[ \t]*|--user(?:=|[ \t]+))\\?["']?)([^\s:"'=+%-][^\s:"']*:[^\s"'\\]+)/g, into: (_, flag) => `${flag}[secret]` },
+  // `pass:` and `pw:` are words too, so only what reads as made up goes.
+  {
+    type: 'secret value',
+    pattern: /\b((?:pass|pw)[ \t]*[:=][ \t]*)([A-Za-z0-9_!@#$%^&*+./-]{8,})/gi,
+    into: (_, lead, value) => (/[A-Za-z]/.test(value!) && /\d/.test(value!) && !harmless(value!) ? `${lead}[secret]` : null),
+  },
   { type: 'secret value', pattern: /\b(sshpass[ \t]+-p[ \t]*|mysql\b[^\n]{0,200}?[ \t]-p)([^\s\[]+)/g, into: (_, lead) => `${lead}[secret]` },
   { type: 'secret value', pattern: /([?&](?:key|sig|signature|auth|code|access_token|client_secret)=)([^&\s"'`#\]]{6,})/gi, into: (_, name, value) => (harmless(value!) ? null : `${name}[secret]`) },
   {
@@ -104,13 +139,13 @@ const RULES: Rule[] = [
   },
   {
     type: 'secret value',
-    pattern: /\b((?:password|passcode|passphrase|secret|api key|pin code)[ \t]+(?:is|was)[ \t]+)(\S{4,})/gi,
+    pattern: /\b((?:password|passcode|passphrase|secret|api key|pin code)(?:[ \t]+(?:for|of|to|on)[ \t]+[^\n.;:=]{1,40}?)?[ \t]+(?:is|was)[ \t]+)(\S{4,})/gi,
     into: (_, lead, value) => (/^[A-Za-z]+[.,!?]?$/.test(value!) || harmless(value!) ? null : `${lead}[secret]`),
   },
   {
     // Named, and then there it is with no `=` between: a table's cell, backticks, the next line, netrc.
     type: 'secret value',
-    pattern: /((?:password|passwd|passphrase|passcode|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential|pin(?: code)?)s?(?![A-Za-z0-9])[^\n\w\[<]{0,12}(?:(?:is|was)[ \t]+)?(?:\n[ \t]*)?)([A-Za-z0-9_!@#$%^&*+=./-]{4,})/gi,
+    pattern: /((?:password|passwd|passphrase|passcode|requirepass|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential|pin(?: code)?)s?(?![A-Za-z0-9])[^\n\w\[<]{0,12}(?:(?:is|was)[ \t]+)?(?:\n[ \t]*)?)(?![A-Za-z_-]{0,40}(?:password|passwd|passphrase|passcode|requirepass|secret|token|credential)\b)([A-Za-z0-9_!@#$%^&*+=./-]{4,})/gi,
     // Only what has a digit in it among its letters, or the digits of a PIN: the rest is prose.
     into: (_, lead, value) => {
       if (!/\d/.test(value!)) return null

@@ -81,7 +81,8 @@ export async function readSession(path: string): Promise<Session | null> {
       closing = null
     } else if (event.type === 'prompt') {
       close()
-      hidden = false
+      // A hook's or another agent's message is not a new request: what the turn read, it still has.
+      hidden ||= event.vault === true
       session.left.elsewhere++
     } else if (event.type === 'tool') {
       uses(event.model)

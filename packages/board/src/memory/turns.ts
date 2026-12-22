@@ -64,8 +64,11 @@ export async function readLog(path: string): Promise<Log | null> {
       id ??= event.id
       if (event.harness && HARNESSES.includes(event.harness)) log.harness ??= event.harness
     } else if (event.type === 'private') turn.vault = true
-    else if (event.type === 'prompt') close()
-    else {
+    else if (event.type === 'prompt') {
+      // A hook's or another agent's message is not a new request: what the turn read, it still has.
+      if (!turn.vault) close()
+      if (event.vault) turn.vault = true
+    } else {
       if (event.type !== 'tool') {
         begins ??= `${event.type}\n${event.at}\n${event.text}`
         // Josh's next message starts a turn, unless it came while the agent was still at the last.

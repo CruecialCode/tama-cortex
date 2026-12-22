@@ -4,14 +4,14 @@
 // are never taken; an input is only looked at for a path into the private vault.
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { namesPrivateVault } from './redact.ts'
+import { listsPrivateNote, namesPrivateVault, namesWithinVault } from './redact.ts'
 
 export type Event =
   /** Josh's own words. `midTurn` ones came while the agent was still working. */
   | { type: 'josh'; id: string; text: string; at?: string | undefined; midTurn?: boolean }
   | { type: 'agent'; id: string; text: string; model?: string | undefined; at?: string | undefined }
-  /** A prompt that wasn't Josh's: it ends the agent's turn, and nothing is taken from it. */
-  | { type: 'prompt' }
+  /** A prompt that wasn't Josh's: it ends the agent's turn, and nothing is taken from it. `vault`: it was given a private path. */
+  | { type: 'prompt'; vault?: boolean }
   | { type: 'tool'; id: string; name: string; failed: boolean; model?: string | undefined; at?: string | undefined }
   /** A tool went into the private vault: nothing the agent says in this turn is taken. */
   | { type: 'private' }
@@ -94,11 +94,19 @@ const textOf = (content: unknown): string =>
         .flatMap((block) => (typeof block.text === 'string' && /^(?:text|input_text|output_text|Text)$/.test(String(block.type)) ? [block.text] : []))
         .join('\n')
 
-/** What a tool was given to write, which says nothing of where it went. */
-const WRITTEN = new Set(['content', 'new_string', 'old_string', 'new_source', 'prompt'])
+/** What a tool was given to write, which says nothing of where it went. A sub-agent's `prompt` does. */
+const WRITTEN = new Set(['content', 'new_string', 'old_string', 'new_source'])
 
-/** Whether a tool's input points into the private vault. It is read for that alone, and never taken. */
-const inVault = (value: unknown) => value !== undefined && namesPrivateVault(JSON.stringify(value, (name, inner: unknown) => (WRITTEN.has(name) ? undefined : inner)))
+/** Whether a tool's input, given where it ran, points into the private vault. It is read for that alone, and never taken. */
+function inVault(value: unknown, cwd: unknown = ''): boolean {
+  if (value === undefined) return false
+  const given = JSON.stringify(value, (name, inner: unknown) => (WRITTEN.has(name) ? undefined : inner))
+  // Inside a vault, or beside one by name, a path need not say `vault`: `cd vault && cat "11 Health/a.md"`.
+  return namesPrivateVault(given) || (/\bvault\b/i.test(`${String(cwd)} ${given}`) && namesWithinVault(given))
+}
+
+/** Whether what a tool gave back lists a private note: a search of the folder above reads it without naming it. */
+const listed = (output: unknown): boolean => listsPrivateNote(typeof output === 'string' ? output : textOf(output))
 
 /** Entry points where a person types the prompt. A script's or an SDK's is anyone's. */
 const TYPED = new Set(['cli', 't3-code', 'claude-vscode'])
@@ -118,7 +126,7 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
   const calls = new Map<string, { name: string; model: string | undefined }>()
   /** Messages queued mid-turn, which may be written again as they're sent. */
   const queued = new Set<string>()
-  const codex = { seen: false, typed: false, model: undefined as string | undefined }
+  const codex = { seen: false, typed: false, model: undefined as string | undefined, cwd: undefined as string | undefined }
 
   let number = 0
 
@@ -147,23 +155,28 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
         const subagent = fields(payload.source).subagent !== undefined || payload.thread_source === 'subagent'
         codex.typed = !subagent && (payload.source === 'cli' || payload.source === 'vscode')
         yield { type: 'session', id: word(payload.id) ?? word(payload.session_id), harness: payload.originator === 'T3 Code' ? 't3-code' : 'codex' }
+        codex.cwd = word(payload.cwd)
         if (word(payload.cwd) && namesPrivateVault(`${payload.cwd}/`)) yield { type: 'private-session' }
       }
-      if (record.type === 'turn_context') codex.model = word(payload.model) ?? codex.model
-      if (record.type === 'response_item' && inVault(payload.input ?? payload.arguments)) yield { type: 'private' }
+      if (record.type === 'turn_context') {
+        codex.model = word(payload.model) ?? codex.model
+        codex.cwd = word(payload.cwd) ?? codex.cwd
+      }
+      if (record.type === 'response_item' && (inVault(payload.input ?? payload.arguments, codex.cwd) || listed(payload.output))) yield { type: 'private' }
       if (record.type !== 'event_msg') continue
       const item = fields(payload.item)
       const kind = payload.type === 'item_completed' ? item.type : payload.type
       if (kind === 'UserMessage' || kind === 'user_message') {
         const own = codex.typed ? ownWords(kind === 'UserMessage' ? textOf(item.content) : String(payload.message ?? '')) : null
-        if (own === null) yield { type: 'prompt' }
+        if (own === null) yield { type: 'prompt', vault: namesPrivateVault((kind === 'UserMessage' ? textOf(item.content) : String(payload.message ?? '')).replace(REMINDER, ' ')) }
         else yield { type: 'josh', id: id(), text: own, at }
       } else if (kind === 'AgentMessage' || kind === 'agent_message') {
         const text = kind === 'AgentMessage' ? textOf(item.content) : String(payload.message ?? '')
         if (text.trim()) yield { type: 'agent', id: id(), text, model: codex.model, at }
       } else if (kind === 'CommandExecution' || kind === 'McpToolCall' || kind === 'FileChange') {
         // A file change's paths are its keys, and its values what was written.
-        if (inVault([item.command, item.arguments, Object.keys(fields(item.changes)), item.cwd])) yield { type: 'private' }
+        const gave = item.aggregated_output ?? fields(item.result).content
+        if (inVault([item.command, item.arguments, Object.keys(fields(item.changes)), item.cwd], codex.cwd) || listed(gave)) yield { type: 'private' }
         if (item.status !== 'completed' && item.status !== 'failed') continue
         const name = kind === 'CommandExecution' ? 'shell' : kind === 'FileChange' ? 'apply_patch' : [word(item.server), word(item.tool)].filter(Boolean).join('.') || 'mcp'
         yield { type: 'tool', id: id(), name, failed: item.status === 'failed', model: codex.model, at }
@@ -185,6 +198,8 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
     if (word(record.cwd) && namesPrivateVault(`${record.cwd}/`)) yield { type: 'private-session' }
     if (record.type === 'attachment') {
       const attachment = fields(record.attachment)
+      // A file the person pointed at is read into the session by the harness, with no tool call.
+      if (inVault([attachment.filename, attachment.path, attachment.displayPath], record.cwd)) yield { type: 'private' }
       if (attachment.type !== 'queued_command' || attachment.commandMode !== 'prompt' || attachment.isMeta === true) continue
       const own = byPerson(record, fields(attachment.origin).kind) ? ownWords(textOf(attachment.prompt)) : null
       if (own === null) continue
@@ -197,20 +212,22 @@ export async function* eventsOf(path: string): AsyncGenerator<Event> {
         if (block.type === 'text' && word(block.text)?.trim()) yield { type: 'agent', id: id(), text: block.text as string, model, at }
         if (block.type !== 'tool_use') continue
         calls.set(String(block.id), { name: String(block.name), model })
-        if (inVault(block.input)) yield { type: 'private' }
+        if (inVault(block.input, record.cwd)) yield { type: 'private' }
       }
     } else if (record.type === 'user') {
       const results = list(message.content).filter((block) => block.type === 'tool_result')
       // What the person refused to let run didn't fail.
       const refused = fields(record.permissionDecision).decision === 'reject'
       for (const result of results) {
+        if (listed(result.content)) yield { type: 'private' }
         const call = calls.get(String(result.tool_use_id))
         calls.delete(String(result.tool_use_id))
         if (call && !refused && record.isSidechain !== true) yield { type: 'tool', id: id(), name: call.name, failed: result.is_error === true, model: call.model, at }
       }
       if (results.length > 0 || record.toolUseResult !== undefined || record.sourceToolUseID !== undefined || record.isMeta === true || record.isSidechain === true) continue
       const own = byPerson(record, fields(record.origin).kind) ? ownWords(textOf(message.content)) : null
-      if (own === null) yield { type: 'prompt' }
+      // A compaction's summary, a command, or a relayed message can carry a private path into what follows.
+      if (own === null) yield { type: 'prompt', vault: namesPrivateVault(textOf(message.content).replace(REMINDER, ' ')) }
       else if (!queued.delete(own)) yield { type: 'josh', id: id(), text: own, at }
     }
   }
