@@ -53,7 +53,7 @@ loads skills.
 
 ## Memory
 
-A cortex's memory is [Hindsight](https://github.com/vectorize-io/hindsight)
+A cortex's memory is [Hindsight](https://github.com/hindsightai/hindsight)
 1.4.0 (MIT), on this Mac. It is optional: the cortex works in full without it.
 
 ```bash
