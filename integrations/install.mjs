@@ -80,13 +80,15 @@ const saveManifest = () => writeAtomic(MANIFEST, `${JSON.stringify(manifest, nul
 
 /** The harness directories that are here. */
 function harnesses() {
-  // A `.claude-*` directory is a Claude Code config only if it holds one: plugins keep others there.
-  const claude = readdirSync(HOME)
-    .filter((name) => name === '.claude' || (name.startsWith('.claude-') && ['CLAUDE.md', 'settings.json', '.claude.json'].some((file) => existsSync(join(HOME, name, file)))))
-    .filter((name) => isDirectory(join(HOME, name)))
-    .sort()
-  const found = claude.map((name) => ({ instructions: join(HOME, name, 'CLAUDE.md'), hooks: join(HOME, name, 'settings.json'), harness: 'claude-code', snippets: ['claude-code'] }))
-  if (isDirectory(join(HOME, '.codex'))) found.push({ instructions: join(HOME, '.codex/AGENTS.md'), hooks: join(HOME, '.codex/hooks.json'), harness: 'codex', snippets: ['codex'] })
+  // Its own directory, and each `<name>-*` beside it that CLAUDE_CONFIG_DIR or CODEX_HOME may name. One is
+  // a config only if it holds one: plugins and caches keep others there.
+  const homes = (own, holds) =>
+    readdirSync(HOME)
+      .filter((name) => name === own || (name.startsWith(`${own}-`) && holds.some((file) => existsSync(join(HOME, name, file)))))
+      .filter((name) => isDirectory(join(HOME, name)))
+      .sort()
+  const found = homes('.claude', ['CLAUDE.md', 'settings.json', '.claude.json']).map((name) => ({ instructions: join(HOME, name, 'CLAUDE.md'), hooks: join(HOME, name, 'settings.json'), harness: 'claude-code', snippets: ['claude-code'] }))
+  for (const name of homes('.codex', ['AGENTS.md', 'config.toml', 'hooks.json'])) found.push({ instructions: join(HOME, name, 'AGENTS.md'), hooks: join(HOME, name, 'hooks.json'), harness: 'codex', snippets: ['codex'] })
   // Antigravity reads Gemini's file.
   if (isDirectory(join(HOME, '.gemini'))) found.push({ instructions: join(HOME, '.gemini/GEMINI.md'), hooks: null, harness: null, snippets: ['gemini', 'antigravity'] })
   return found
@@ -578,7 +580,7 @@ async function main() {
   const after = []
   if (!(process.env.PATH ?? '').split(':').includes(BIN)) after.push(`${tilde(BIN)} isn't on your PATH: add it, so agents find cortex.`)
   if (statSync(join(REPO, '.git'), { throwIfNoEntry: false })?.isFile()) after.push(`this checkout is a Git worktree. The links and the server point into it: install from one that stays.`)
-  if (given.hooks && isDirectory(join(HOME, '.codex'))) after.push('Codex runs a new hook only after you trust it: start codex, and run /hooks.')
+  for (const { hooks, harness } of harnesses()) if (given.hooks && harness === 'codex') after.push(`Codex runs a new hook only after you trust it: run ${basename(dirname(hooks)) === '.codex' ? '' : `CODEX_HOME=${tilde(dirname(hooks))} `}codex, and /hooks in it.`)
   after.push('sessions already open read the new instructions when they are restarted.')
   say()
   for (const line of after) say(`note: ${line}`)
