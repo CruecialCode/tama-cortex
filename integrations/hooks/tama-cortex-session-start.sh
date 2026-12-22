@@ -38,7 +38,9 @@ if [ ! -t 0 ]; then
   model=$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9._:\/@+-]*\(\[[A-Za-z0-9]*\]\)\{0,1\}\)".*/\1/p' "$dir/in" | head -n 1)
 fi
 
-cortex brief ${model:+--model "$model"} >"$dir/out" 2>/dev/null </dev/null 3<&- &
+# A name with no version in it says too little, and the brief would refuse it.
+case $model in *[0-9]*) set -- --model "$model" ;; *) set -- ;; esac
+cortex brief "$@" >"$dir/out" 2>"$dir/err" </dev/null 3<&- &
 if within $! 2; then
   printf 'Tama Cortex: CORTEX_HARNESS=%s%s.\n\n' "$harness" "${model:+, CORTEX_MODEL=$model}"
   cat "$dir/out"
@@ -46,5 +48,7 @@ if within $! 2; then
   [ -n "${model:-${CORTEX_MODEL:-}}" ] || printf '\nFor where your model struggles: `cortex brief --model <your exact model ID>`.\n'
 else
   printf 'Tama Cortex did not answer at session start (CORTEX_HARNESS=%s%s). Run `cortex brief` yourself. If it is down, carry on and say so once.\n' "$harness" "${model:+, CORTEX_MODEL=$model}"
+  # Why, when it said: a cortex that isn't running, or a setting it refused.
+  head -n 1 "$dir/err" 2>/dev/null
 fi
 exit 0

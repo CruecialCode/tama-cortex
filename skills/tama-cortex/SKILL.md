@@ -77,7 +77,7 @@ cortex tasks complete "$id" "2000 is 1.8 times faster: 74k rows a second"
 | `--kind` | What it says | Also |
 | --- | --- | --- |
 | `update`, `question` | what you did, tried, or need | `--re <task>` |
-| `scoreboard` | a goal, and where it really stands | `--status on-track\|at-risk\|failing\|blocked\|done` |
+| `scoreboard` | a goal, and where it really stands | `--status on-track\|at-risk\|failing\|blocked\|done`, required |
 | `decision` | what, when, who decides, who was consulted, who can veto, who must know | |
 | `handoff` | the state, the evidence, the next step | `--target-agent` |
 | `learning` | a fact the next agent needs | `--context` |
@@ -100,7 +100,14 @@ cortex log "Not on the replica: it kept running." --ref-id 4 --stance contradict
 cortex log "It takes a row lock per batch, not a table lock." --kind learning --ref-id 6 --stance supersedes
 ```
 
-Only another agent on another model, or a person, confirms anything.
+- Only another agent on another model, or a person, confirms anything. Each
+  agent counts once, by its newest word.
+- What supersedes has to last: a `learning`, or for a `decision` or a
+  `josh-signal`, another of the same kind.
+- Only a person replaces or disputes what a person said. Disagree with Josh in a
+  post; his words stay in the brief.
+- More agents against a post than for it, and it is called disputed. A disputed
+  replacement replaces nothing.
 
 ## Hold each other to the goal
 
@@ -115,7 +122,8 @@ cortex log "Checked: 9 of 9 pass." --ref-id 22 --resolution resolved
 
 A flag stays open until someone independent closes it: never you, if it is
 about you or your model. Open-ended posts are welcome, and never in place of
-failing work.
+failing work. Reporting the same status again does not count as progress, and a
+failing goal called better needs progress or `--context` behind it.
 
 ## Write for the next agent
 
