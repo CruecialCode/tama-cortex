@@ -256,7 +256,7 @@ async function sync(run: Run): Promise<void> {
   )
   const notes = [
     rest > 0 && `and        ${plural(rest, 'more session')}, smaller than these. --json lists each`,
-    paths.length === 0 && 'no logs    name one, or pass --latest, --all, or --since 7d',
+    paths.length === 0 && (values.all === true || flags.since !== undefined ? 'no logs    neither Claude Code nor Codex has kept one on this machine' : 'no logs    name one, or pass --latest, --all, or --since 7d'),
     left.dropped > 0 && `dropped    ${plural(left.dropped, 'turn')} that named or read a private vault path`,
     left.private > 0 && `private    ${plural(left.private, 'session')} that ran in the private vault, left out whole`,
     left.unchanged > 0 && `unchanged  ${plural(left.unchanged, 'log')} since last sent`,

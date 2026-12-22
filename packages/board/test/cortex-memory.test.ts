@@ -244,6 +244,14 @@ describe('cortex memory sync', () => {
     expect(posts.stdout).toContain('posts      not synced')
   })
 
+  it('says how to name a log only to someone who named none', async () => {
+    const cortex = await cortexOn(memory)
+    expect((await cortex.run(['memory', 'sync'])).stdout).toContain('--all')
+    const none = (await cortex.run(['memory', 'sync', '--all'])).stdout
+    expect(none).toContain('no logs')
+    expect(none).not.toContain('--all')
+  })
+
   it("--all takes every home's logs, whichever one it was run with, and each log once", async () => {
     const cortex = await cortexOn(memory)
     const claude = (session: string) => jsonl([claudeLog(session).josh('Hello.')])
