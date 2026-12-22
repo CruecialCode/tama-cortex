@@ -214,8 +214,8 @@ and runs with `fsync` off, and it is set to delete session turns after 7 days
 | `HINDSIGHT_API_AUDIT_LOG_ENABLED`, `HINDSIGHT_API_OTEL_TRACES_ENABLED` | off | off, set | they stay off whatever else changes |
 | `HINDSIGHT_API_LOG_LEVEL` | `info` | `warning` | at `info` it logs statistics every 30 seconds, into a log cut only at a restart |
 
-The processes start from an environment made from nothing, so a variable in
-your shell or set with `launchctl setenv` changes none of this.
+Postgres and Hindsight start from an environment made from nothing, so a
+variable in your shell or set with `launchctl setenv` changes none of this.
 
 `/health`, `/version`, `/metrics`, `/docs`, and `/openapi.json` still answer any
 process on the machine without the key. They describe the server, not what it
