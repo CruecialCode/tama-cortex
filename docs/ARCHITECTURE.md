@@ -461,7 +461,9 @@ Ingested logs can carry text someone else wrote.
 `cortex` never follows `BOARD_URL`; ingestion redacts what looks like a secret,
 an email, or a phone number, and drops a message that names a private vault
 path. Those are patterns: private words that fit none of them go through, and
-`cortex log` filters nothing. Not done: access control against other processes
+`cortex log` filters nothing. The memory holds far more, everything
+that was said in the sessions sent to it, behind those same patterns
+([MEMORY.md](MEMORY.md)). Not done: access control against other processes
 that run as the owner (above), encryption, expiry, or erasure. Deleting a post
 hides it and leaves its text in the log on disk. Whatever a brief carries is sent to each
 model's provider when an agent reads it.

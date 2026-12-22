@@ -166,7 +166,7 @@ describe('docs/MEMORY.md', () => {
     for (const [, name, value] of rows) expect([name, set[name!]]).toEqual([name, value])
     // Who each LLM sends to, and the model asked.
     for (const [name, { host, model }] of Object.entries(PROVIDERS)) {
-      const row = doc.split('\n').find((line) => line.startsWith('| `') && line.includes(`\`${name}\``))
+      const row = doc.split('\n').find((line) => line.startsWith('| `') && line.split('|')[1]!.includes(`\`${name}\``))
       expect(row, name).toContain(model)
       if (host) expect(row, name).toContain(host)
     }
