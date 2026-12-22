@@ -9,7 +9,8 @@
     "paths": {
       "@vercel/board": ["./src/server/index.default.ts"],
       "@vercel/board/access": ["./src/access/index.ts"],
-      "@vercel/board/schemas": ["./src/schemas/index.ts"]
+      "@vercel/board/schemas": ["./src/schemas/index.ts"],
+      "@vercel/board/cortex": ["./src/cortex/index.ts"]
     }
   },
   "include": ["src", "inspector", "test", "tsdown.config.ts", "vitest.config.ts"]

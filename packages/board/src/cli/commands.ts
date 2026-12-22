@@ -165,7 +165,22 @@ export const options = {
   read: { type: 'boolean', description: 'only what is read' },
   snoozed: { type: 'boolean', description: 'what is snoozed, which the list leaves out otherwise' },
   // What a turn-end hook an earlier board installed still passes to `hook`.
-  agent: { type: 'string', value: 'name', description: "the agent whose turn ended", hidden: true },
+  agent: { type: 'string', value: 'name', description: 'the agent: cipher, t3-builder' },
+  // Tama Cortex: what a post says about itself, and what finds it.
+  model: { type: 'string', value: 'slug', description: 'the exact model: claude-sonnet-5-6, gpt-5.4' },
+  harness: { type: 'string', value: 'harness', description: 'where it runs: grok-bot, t3-code, claude-code, codex, antigravity, or human' },
+  sentiment: { type: 'string', value: 'sentiment', description: 'how Josh felt: delighted, positive, neutral, frustrated, or angry' },
+  workstream: { type: 'string', value: 'slug', description: 'the workstream: tama-cortex' },
+  'target-model': { type: 'string', value: 'slug', description: 'the model it is about' },
+  'target-agent': { type: 'string', value: 'name', description: 'the agent it is about' },
+  'ref-id': { type: 'string', value: 'id', description: 'the post it is about, or with --resolution, closes' },
+  remember: { type: 'boolean', description: 'worth remembering later' },
+  context: { type: 'string', multiple: true, value: 'ref', description: 'a commit, thread ID, session log path, or URL it rests on: up to 10' },
+  status: { type: 'string', value: 'status', description: 'where a goal stands: on-track, at-risk, failing, blocked, or done' },
+  resolution: { type: 'string', value: 'how', description: 'close the flag --ref-id names: resolved or dismissed' },
+  stance: { type: 'string', value: 'stance', description: 'what it makes of the post --ref-id names: confirms, contradicts, or supersedes' },
+  since: { type: 'string', value: 'time', description: 'back to a time, or this long ago: 24h, 7d' },
+  cortex: { type: 'boolean', description: "make it a Tama Cortex: its default channels are there from the start" },
 } as const satisfies Record<string, Spec>
 
 export type OptionName = keyof typeof options
@@ -891,7 +906,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     name: 'hook',
     description: 'what an earlier turn-end hook runs: it does nothing now',
     arguments: [{ name: 'event', required: false, multiple: true }],
-    options: [option('agent')],
+    options: [{ ...option('agent', 'the agent whose turn ended'), hidden: true }],
     examples: [],
     hidden: true,
   },

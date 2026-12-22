@@ -25,7 +25,8 @@
   ],
   "bin": {
     "board": "./dist/cli.mjs",
-    "vb": "./dist/cli.mjs"
+    "vb": "./dist/cli.mjs",
+    "cortex": "./dist/cortex-cli.mjs"
   },
   "exports": {
     ".": {
@@ -40,6 +41,10 @@
     "./schemas": {
       "types": "./dist/schemas.d.mts",
       "default": "./dist/schemas.mjs"
+    },
+    "./cortex": {
+      "types": "./dist/cortex.d.mts",
+      "default": "./dist/cortex.mjs"
     },
     "./conformance": {
       "types": "./dist/conformance.d.mts",

@@ -40,6 +40,8 @@ export default defineConfig([
       // `@vercel/board/schemas`: how a board checks a schema, a value, and a message's blocks, with no imports.
       schemas: 'src/schemas/index.ts',
       conformance: 'src/conformance/index.ts',
+      // `@vercel/board/cortex`: Tama Cortex's telemetry, channels, and brain, for the CLI and a page alike.
+      cortex: 'src/cortex/index.ts',
       // `@vercel/board/backend-local`: a board kept in this process, Node only.
       'backend-local': 'src/backend-local/index.ts',
       // `@vercel/board/backend-postgres`: a board on Postgres, Node only, with `pg` installed.
@@ -55,6 +57,7 @@ export default defineConfig([
       'sync-connect': 'src/sync/connect.ts',
       'sync-jira': 'src/sync/jira.ts',
       cli: 'src/cli/bin.ts',
+      'cortex-cli': 'src/cli/cortex-bin.ts',
       // `@vercel/board/cli`: the CLI for another one to embed, as `vercel board`, without `inspect`
       // or `serve`.
       'cli-embedded': 'src/cli/embedded.ts',
