@@ -49,7 +49,7 @@ const isBad = (status: string | null | undefined) => status === 'failing' || sta
  * person playing along can't turn this off, and nor does reporting the same status again. One progress
  * post does.
  */
-function drift({ workstream, status, entry }: ScoreLine, tagged: readonly TaggedEntry[]): Alert | null {
+function drift({ workstream, status, entry }: ScoreLine, goals: ReadonlySet<string | null>, tagged: readonly TaggedEntry[]): Alert | null {
   if (status === null || status === 'on-track' || status === 'done') return null
   const here = (post: TaggedEntry) => (post.telemetry.workstream ?? null) === workstream
   const agents = new Set(tagged.filter((post) => here(post) && !byPerson(post)).map((post) => post.telemetry.agent))
@@ -57,8 +57,9 @@ function drift({ workstream, status, entry }: ScoreLine, tagged: readonly Tagged
   const reports = tagged.filter((post) => here(post) && post.telemetry.kind === 'scoreboard' && post.telemetry.status !== undefined)
   const first = reports[reports.findLastIndex((post) => post.telemetry.status === 'on-track' || post.telemetry.status === 'done') + 1]!
   const since = tagged.slice(tagged.indexOf(first) + 1).filter((post) => agents.has(post.telemetry.agent))
-  // A thought tagged with no workstream still took the place of this one's work.
-  const open = since.filter((post) => isEmergentKind(post.telemetry.kind) && (here(post) || post.telemetry.workstream === undefined))
+  // A thought tagged with no workstream, or one nobody set a goal for, still took the place of this one's work.
+  const elsewhere = ({ telemetry }: TaggedEntry) => telemetry.workstream === undefined || !goals.has(telemetry.workstream)
+  const open = since.filter((post) => isEmergentKind(post.telemetry.kind) && (here(post) || elsewhere(post)))
   const moved = (post: TaggedEntry) => here(post) && post.telemetry.kind !== 'scoreboard' && isProgress(post)
   if (open.length < 2 || since.slice(since.indexOf(open.at(-1)!) + 1).some(moved)) return null
   const who = [...new Set(open.map((post) => post.telemetry.agent))].join(', ')
@@ -94,7 +95,8 @@ function unbacked({ workstream, status, entry }: ScoreLine, tagged: readonly Tag
 /** Everything that needs someone, `act` first. */
 export function alertsIn(entries: readonly Entry[], { scoreboard, flags, knowledge, now }: { scoreboard: readonly ScoreLine[]; flags: readonly Flag[]; knowledge: readonly Knowledge[]; now: Date }): Alert[] {
   const tagged = entries.filter(isTagged).sort(byTime)
-  const alerts: Alert[] = scoreboard.flatMap((line) => [drift(line, tagged), unbacked(line, tagged)].flatMap((alert) => alert ?? []))
+  const goals = new Set(scoreboard.map((line) => line.workstream))
+  const alerts: Alert[] = scoreboard.flatMap((line) => [drift(line, goals, tagged), unbacked(line, tagged)].flatMap((alert) => alert ?? []))
   const open = flags.filter((flag) => flag.state === 'open')
   const watch = (id: string, title: string, why: string, about: readonly Entry[]) => alerts.push({ id, level: 'watch', title, why, entries: about.map((entry) => entry.id) })
 
@@ -113,7 +115,6 @@ export function alertsIn(entries: readonly Entry[], { scoreboard, flags, knowled
   const friction = tagged.filter((post) => (post.telemetry.josh_sentiment === 'frustrated' || post.telemetry.josh_sentiment === 'angry') && hoursOld(post, now) <= 48)
   if (friction.length >= 2) watch('friction', 'Josh is running into friction', `${friction.length} frustrated or angry signals in the last 48 hours.`, friction)
 
-  const goals = new Set(scoreboard.map((line) => line.workstream))
   const unscored = Map.groupBy(tagged.filter((post) => post.telemetry.workstream !== undefined && !goals.has(post.telemetry.workstream) && isProgress(post)), (post) => post.telemetry.workstream!)
   for (const [workstream, posts] of unscored) watch(`no-goal:${workstream}`, `${workstream} has no scoreboard`, `${times(posts.length, 'progress post')}, and nothing says what the goal is or where it stands.`, posts.slice(-3))
 

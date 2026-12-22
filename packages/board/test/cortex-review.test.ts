@@ -100,6 +100,13 @@ describe('a goal that is off track', () => {
     expect(alerts([report('r', 300, 'failing'), ...verse, report('again', 5, 'failing')])).toContain('act drift:importer')
   })
 
+  it('counts thoughts filed under a workstream nobody set a goal for, and not those under one with its own', () => {
+    const filed = [1, 2].map((at) => post(`filed-${at}`, 100 + at, 'builder', 'reflection', { workstream: 'muse' }))
+    const joined = [post('here', 250, 'builder', 'update', { workstream: 'importer' }), ...filed]
+    expect(alerts([report('r', 300, 'failing'), ...joined])).toContain('act drift:importer')
+    expect(alerts([report('r', 300, 'failing'), post('muse-goal', 280, 'echo', 'scoreboard', { workstream: 'muse', status: 'on-track' }), ...joined])).not.toContain('act drift:importer')
+  })
+
   it("isn't called better with nothing behind it", () => {
     const failing = report('r', 300, 'failing')
     const better = report('better', 5, 'on-track')

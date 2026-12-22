@@ -21,11 +21,12 @@ export function flagsIn(entries: readonly Entry[]): Flag[] {
     const about = target_agent === undefined && target_model === undefined && ref_id !== undefined ? byId.get(ref_id)?.telemetry : null
     const agent = target_agent ?? about?.agent ?? null
     const model = target_model ?? about?.model ?? null
+    const said = closes.get(entry.id) ?? []
     // A flag that names only an agent is about the model it was running when flagged, too.
-    const ran = tagged.findLast((post) => post.telemetry.agent === agent && byTime(post, entry) < 0)?.telemetry.model
+    const ran = said.length === 0 ? undefined : tagged.findLast((post) => post.telemetry.agent === agent && byTime(post, entry) < 0)?.telemetry.model
     const models = [model, ran].flatMap((slug) => (slug ? modelKey(slug) : []))
     const flag: Flag = { entry, target_agent: agent, target_model: model, state: 'open', closed_by: null, contested: [] }
-    for (const close of closes.get(entry.id) ?? []) {
+    for (const close of said) {
       const by = close.telemetry
       const own = by.harness !== 'human' && (by.agent === agent || models.includes(modelKey(by.model)))
       if (own) flag.contested.push(close)
