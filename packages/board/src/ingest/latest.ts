@@ -1,5 +1,6 @@
-// The newest session log on this machine, which is usually the one the agent asking is in.
-import { readdir, stat } from 'node:fs/promises'
+// The session logs on this machine: the newest one, which is usually the one the agent asking is in, and
+// all of them. Sub-agents' own logs, which Claude Code keeps a folder deeper, are left.
+import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,31 +13,41 @@ const entries = (dir: string, recursive = false) =>
     throw error
   })
 
-/** Claude Code's logs: `projects/<folder>/<session>.jsonl` of `CLAUDE_CONFIG_DIR`, or of each `~/.claude*`. Sub-agents' own logs lie deeper, and are left. */
-async function claude(): Promise<string[]> {
-  const home = homedir()
-  const roots = process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : (await entries(home)).filter((entry) => entry.name.startsWith('.claude')).map((entry) => join(home, entry.name))
+/** The folder a harness's home keeps its logs in, and the variable that names the home it runs with. */
+const KEPT = { claude: { folder: 'projects', home: 'CLAUDE_CONFIG_DIR' }, codex: { folder: 'sessions', home: 'CODEX_HOME' } } as const
+
+/** The log folders of `source`: of the home this process was given, and of each `~/.claude*` or `~/.codex*`. With `own`, only the first, if there is one. */
+async function folders(source: Source, own: boolean): Promise<string[]> {
+  const { folder, home } = KEPT[source]
+  const given = process.env[home]
+  const homes = given && own ? [] : (await entries(homedir())).filter((entry) => entry.name.startsWith(`.${source}`)).map((entry) => join(homedir(), entry.name))
+  // One home can be a link to another, and a log is listed once.
+  const found = await Promise.all([...(given ? [given] : []), ...homes].map((root) => realpath(join(root, folder)).catch(() => null)))
+  return [...new Set(found.filter((path) => path !== null))]
+}
+
+async function logsOf(source: Source, own: boolean): Promise<string[]> {
   const logs: string[] = []
-  for (const root of roots)
-    for (const project of await entries(join(root, 'projects'))) {
-      const folder = join(root, 'projects', project.name)
-      for (const file of await entries(folder)) if (file.isFile() && file.name.endsWith('.jsonl')) logs.push(join(folder, file.name))
-    }
+  const take = async (folder: string, recursive: boolean) => {
+    for (const file of await entries(folder, recursive)) if (file.isFile() && file.name.endsWith('.jsonl')) logs.push(join(file.parentPath, file.name))
+  }
+  for (const folder of await folders(source, own)) {
+    if (source === 'codex') await take(folder, true)
+    else for (const project of await entries(folder)) await take(join(folder, project.name), false)
+  }
   return logs
 }
 
-async function codex(): Promise<string[]> {
-  const root = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')
-  return (await entries(root, true)).filter((file) => file.isFile() && file.name.endsWith('.jsonl')).map((file) => join(file.parentPath, file.name))
-}
+/** Every session log on this machine, whichever home this process was given. */
+export const allLogs = async (): Promise<string[]> => [...(await logsOf('claude', false)), ...(await logsOf('codex', false))]
 
 /** The log written to last, of `source` or of either, or null when there is none. */
 export async function latestLog(source?: Source): Promise<string | null> {
-  const logs = [...(source === 'codex' ? [] : await claude()), ...(source === 'claude' ? [] : await codex())]
   let newest: { path: string; at: number } | null = null
-  for (const path of logs) {
-    const at = (await stat(path).catch(() => null))?.mtimeMs
-    if (at !== undefined && (newest === null || at > newest.at)) newest = { path, at }
-  }
+  for (const one of source ? [source] : SOURCES)
+    for (const path of await logsOf(one, true)) {
+      const at = (await stat(path).catch(() => null))?.mtimeMs
+      if (at !== undefined && (newest === null || at > newest.at)) newest = { path, at }
+    }
   return newest?.path ?? null
 }
