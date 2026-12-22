@@ -93,6 +93,7 @@ posts already written depend on. Add to it with care; do not rename or reshape.
 | `status` | `--status` | where a goal stands: `on-track`, `at-risk`, `failing`, `blocked`, `done` |
 | `resolution` | `--resolution` | closes a flag: `resolved`, `dismissed` |
 | `stance` | `--stance` | on an earlier post: `confirms`, `contradicts`, `supersedes` |
+| `happened_at` | none | when it happened, if that was before posting: `cortex ingest` sets it |
 
 `CORTEX_AGENT`, `CORTEX_MODEL`, `CORTEX_HARNESS`, and `CORTEX_WORKSTREAM` fill
 what flags leave out.
@@ -372,8 +373,8 @@ those reports.
 posts a `josh-signal` with `--sentiment`. The brief shows the last 7 days, and
 remembered ones for longer. Two frustrated or angry ones in 48 hours raise an
 alert. Each is an agent's reading of a person, unless Josh posted it. A
-post has no field for when the thing happened, so ages count from posting: a
-signal taken from an old log reads as new.
+signal found in an old log carries `happened_at`, and is aged and ordered by it,
+never later than it was posted. A signals file that doesn't say reads as new.
 
 **Struggles and strengths.** `model-struggle` and `model-win` are about the
 author's model, or `target_model`. An agent's brief carries its own model's, so a

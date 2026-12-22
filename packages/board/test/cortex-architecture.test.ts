@@ -80,7 +80,7 @@ describe('docs/ARCHITECTURE.md', () => {
   })
 
   it('has a row for every telemetry field and no other, with each value a field takes', () => {
-    const rows = [...text.matchAll(/^\| `([a-z_]+)` \| `--[a-z-]+` \|(.*)\|$/gm)]
+    const rows = [...text.matchAll(/^\| `([a-z_]+)` \| (?:`--[a-z-]+`|none) \|(.*)\|$/gm)]
     expect(rows.map((row) => row[1])).toEqual(FIELDS)
     const values = (field: string) => [...rows.find((row) => row[1] === field)![2]!.matchAll(/`([^`]+)`/g)].map((match) => match[1])
     expect(values('harness')).toEqual(brain.HARNESSES)
@@ -110,6 +110,6 @@ describe('docs/ARCHITECTURE.md', () => {
   })
 
   it('has no em dash, in itself or in the README', () => {
-    expect([text, readme].filter((body) => body.includes('—'))).toEqual([])
+    expect([text, readme].filter((body) => body.includes(String.fromCodePoint(0x2014)))).toEqual([])
   })
 })
