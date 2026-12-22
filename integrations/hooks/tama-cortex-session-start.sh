@@ -43,6 +43,9 @@ case $model in *[0-9]*) set -- --model "$model" ;; *) set -- ;; esac
 cortex brief "$@" >"$dir/out" 2>"$dir/err" </dev/null 3<&- &
 if within $! 2; then
   printf 'Tama Cortex: CORTEX_HARNESS=%s%s.\n\n' "$harness" "${model:+, CORTEX_MODEL=$model}"
+  # Threads that share a name count as one agent, so one with no name gets an ending that is its own.
+  thread=$(printf '%s' "${T3CODE_THREAD_ID:-}" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9' | tail -c 4)
+  [ -z "$thread" ] || [ -n "${CORTEX_AGENT:-}" ] || printf 'Your CORTEX_AGENT is the name you were given, else <workstream>-<role>-%s.\n\n' "$thread"
   cat "$dir/out"
   # Claude Code doesn't always say: without it, the brief can't warn the model about itself.
   [ -n "${model:-${CORTEX_MODEL:-}}" ] || printf '\nFor where your model struggles: `cortex brief --model <your exact model ID>`.\n'

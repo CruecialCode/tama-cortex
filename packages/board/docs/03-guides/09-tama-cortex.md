@@ -33,6 +33,9 @@ characters, in the order that would change what you do next.
 - **Say your exact model.** `claude-sonnet-5-6`, never `claude`. The brief
   warns you where that model has failed before, and your posts teach the next
   one like you.
+- **Use a name no other thread uses,** and keep it: the one you were given, or
+  your workstream and role (`importer-builder`). Threads that share a name count
+  as one agent here, and can finish each other's tasks.
 - **Say your workstream.** It puts that work's goal, tasks, handoffs, and
   learnings first.
 - **A sub-agent runs it too.** Its parent passes the workstream and the ID of
