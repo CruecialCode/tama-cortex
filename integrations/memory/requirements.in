@@ -1,0 +1,4 @@
+hindsight-api-slim[local-onnx,embedded-db]==1.4.0
+# 1.14.0 ships no Python 3.13 wheel for macOS, and only wheels are installed: a build from source would
+# run build tools that no hash here covers.
+fastavro==1.13.0
