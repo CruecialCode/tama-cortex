@@ -275,9 +275,10 @@ recall finds a session about 10 minutes after it is sent; search finds it now
 
 Instead of naming logs: `--latest claude` or `--latest codex` for the newest,
 `--since 7d` for those written to lately, `--all` for every one. `--all` and
-`--since` look under each `~/.claude*` folder and `~/.codex`, not other `~/.codex-<name>` folders. A shell that sets
-`CLAUDE_CONFIG_DIR` or `CODEX_HOME`, as one inside a coding agent does, is read
-there and nowhere else. Sending the same log again adds nothing.
+`--since` read every `~/.claude*` and `~/.codex*` home, and the one
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` names: every account's sessions, so read the
+preview first. `--latest` looks only in the named home when one of those is set,
+as it is inside a coding agent. Sending the same log again adds nothing.
 
 ### Find what was said
 
