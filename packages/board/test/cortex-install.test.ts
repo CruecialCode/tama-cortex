@@ -374,6 +374,17 @@ describe('the session hook', () => {
     expect(run.out).toContain('cortex brief --model <your exact model ID>')
   })
 
+  it('leaves out a model name with no version, which the brief would refuse', async () => {
+    const run = await hook('echo "asked: $*"', '{"model":"sonnet"}')
+    expect(run.out).toContain('asked: brief\n')
+  })
+
+  it('says why there is no brief, when the cortex said', async () => {
+    const run = await hook('echo "error: No cortex answers." >&2; exit 1', '{}')
+    expect(run).toMatchObject({ code: 0, err: '' })
+    expect(run.out).toContain('error: No cortex answers.')
+  })
+
   it('never fails the session or holds it up: no cortex, a broken one, or one that hangs', async () => {
     for (const cortex of [null, 'echo "half a brief"; exit 1', 'exec sleep 60']) {
       const run = await hook(cortex, '{}')
