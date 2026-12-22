@@ -566,11 +566,14 @@ async function restore(file, yes) {
             admin(config, `drop database ${next}`)
             throw error
           }
+          const swap = [`alter database ${next} rename to ${DATABASE.name}`]
           if (admin(config, `select 1 from pg_database where datname = '${DATABASE.name}'`) === '1') {
             admin(config, `drop database if exists ${previous}`)
-            admin(config, `alter database ${DATABASE.name} rename to ${previous}`)
+            swap.unshift(`alter database ${DATABASE.name} rename to ${previous}`)
           }
-          admin(config, `alter database ${next} rename to ${DATABASE.name}`)
+          // One command is one transaction. Between two, a run cut short would leave no database under
+          // its name, and the next restore would drop the only copy of what was held.
+          admin(config, swap.join('; '))
           admin(config, `drop database if exists ${previous}`)
           return held(config)
         })

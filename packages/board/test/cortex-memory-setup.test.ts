@@ -84,7 +84,13 @@ if (tool === 'initdb') {
     else if ((found = /from pg_database where datname = '(\\w+)'/.exec(sql))) console.log(db[found[1]] ? 1 : '')
     else if ((found = /^create database (\\w+)/.exec(sql))) db[found[1]] = {}
     else if ((found = /^drop database (?:if exists )?(\\w+)/.exec(sql))) delete db[found[1]]
-    else if ((found = /^alter database (\\w+) rename to (\\w+)/.exec(sql))) [db[found[2]], db[found[1]]] = [db[found[1]], undefined]
+    else if (sql.startsWith('alter database ')) {
+      // One command of several renames is one transaction: all of them, or none.
+      for (const [, from, to] of sql.matchAll(/alter database (\\w+) rename to (\\w+)/g)) {
+        if (flag('rename-fails') && to === 'hindsight') fail('psql: error: ERROR:  could not rename')
+        ;[db[to], db[from]] = [db[from], undefined]
+      }
+    }
     else if (sql.includes('to_regclass')) console.log(db[name].banks === undefined ? 'f' : 't')
     else if (sql.includes('count(*)')) console.log(['banks', 'sessions', 'turns', 'documents'].map((k) => db[name][k]).join('|'))
     else fail('unknown query: ' + sql)
@@ -408,6 +414,18 @@ describe('the memory setup', () => {
     expect(m.database().hindsight).toEqual(held)
     expect(Object.keys(m.database())).toEqual(['hindsight'])
     expect([m.listens(m.port), m.listens(m.dbPort)]).toEqual([true, true])
+  })
+
+  it('keeps what it held under its name when the swap to a restored copy fails', async () => {
+    const m = await machine()
+    await m.install()
+    const held = { banks: 1, sessions: 2, turns: 9, documents: 3 }
+    m.database(held)
+    const file = join(m.root, 'memory.backup')
+    writeFileSync(file, `PGDMP${JSON.stringify({ banks: 1, sessions: 4, turns: 8, documents: 2 })}`)
+    m.flag('rename-fails')
+    expect((await m.setup('--restore', file, '--apply', '--yes')).code).toBe(1)
+    expect(m.database().hindsight).toEqual(held)
   })
 
   it('restores into a memory just installed in an empty home', async () => {
