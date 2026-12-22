@@ -20,7 +20,10 @@ delete process.env.BOARD_NAME
 delete process.env.BOARD_TOKEN
 if (process.env.CORTEX_TOKEN) process.env.BOARD_TOKEN = process.env.CORTEX_TOKEN
 // Claims, reactions, and the inbox go by profile: an agent that said who it is acts as itself in all of them.
-if (process.env.CORTEX_AGENT && process.env.CORTEX_HARNESS !== 'human') process.env.BOARD_PROFILE ??= process.env.CORTEX_AGENT
+// Over a harness's own BOARD_PROFILE, which all of its agents share: they would hold each other's tasks.
+// A profile under the agent's own (cipher/812) is still its own.
+const { CORTEX_AGENT: agent, CORTEX_HARNESS: harness, BOARD_PROFILE: profile } = process.env
+if (agent && harness !== 'human' && !profile?.startsWith(`${agent}/`)) process.env.BOARD_PROFILE = agent
 
 const serve: Command = {
   spec: {
@@ -36,7 +39,7 @@ const serve: Command = {
 }
 
 /** How a request fails when something that isn't a cortex answers it: a page on the same port, or another board. */
-const OTHER = new Set(['board_not_found', 'deployment_protected', 'login_required', 'no_project', 'permission_denied', 'token_unavailable', 'wrong_project', 'wrong_url'])
+const OTHER = new Set(['board_not_found', 'deployment_protected', 'login_required', 'no_project', 'token_unavailable', 'wrong_project', 'wrong_url'])
 function said(failure: Failure): Failure {
   const elsewhere = process.argv.some((arg) => /^--(url|scope|team|name)(=|$)/.test(arg))
   const shared = { class: 'network' as const, details: [], context: [] }

@@ -2,9 +2,13 @@
 import type { Entry, TaggedEntry } from './entries.ts'
 import type { ScoreLine } from './types.ts'
 
+// Characters a reader doesn't see that change what it reads: controls, and Unicode's formatting marks,
+// right-to-left overrides and invisible tags among them. The two joiners that words and emoji need stay.
+const UNSEEN = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu
+
 /** `text` on one line, so nothing a post says can pass for a heading or a line of the brief itself. */
 export const oneLine = (text: string, most = 220): string => {
-  const flat = text.replace(/\s+/g, ' ').trim()
+  const flat = text.replace(/\s+/g, ' ').replace(UNSEEN, '').trim()
   return flat.length <= most ? flat : `${flat.slice(0, most - 3).toWellFormed().trimEnd()}...`
 }
 
