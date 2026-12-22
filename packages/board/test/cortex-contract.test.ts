@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { modelKey, Telemetry, telemetryLabels, telemetryOf } from '../src/contract/telemetry.ts'
-import { readEntries } from '../src/cortex/entries.ts'
+import type { MessageView } from '../src/api/routes.ts'
+import { readEntries, toEntry } from '../src/cortex/entries.ts'
 import { flagsIn } from '../src/cortex/flags.ts'
 import { knowledgeIn } from '../src/cortex/knowledge.ts'
 import { ENTRIES, postFixture, POSTS } from './cortex-fixture.ts'
@@ -28,6 +29,16 @@ describe('telemetry', () => {
   it('knows one model however it is spelled, and keeps two versions apart', () => {
     expect(new Set(['claude-opus-5.6', 'anthropic/claude-opus-5-6', 'claude-opus-5-6[1m]', 'Claude-Opus-5-6-20261101'].map(modelKey))).toEqual(new Set(['claude-opus-5-6']))
     expect(modelKey('claude-opus-5.5')).not.toBe(modelKey('claude-opus-5.6'))
+  })
+})
+
+describe('an entry', () => {
+  const message = (happened_at?: string) => ({ id: '1', re: null, channel: 'cortex/josh-signals', text: 'x', createdAt: '2026-12-21T12:00:00.000Z', version: 1, by: { actor: 'a' }, deleted: false, labels: telemetryLabels({ ...SAID, ...(happened_at ? { happened_at } : {}) }) }) as unknown as MessageView
+
+  it('is from when it happened, and never from later than it was posted', () => {
+    expect(toEntry(message())!.created_at).toBe('2026-12-21T12:00:00.000Z')
+    expect(toEntry(message('2026-11-30T08:00:00Z'))!.created_at).toBe('2026-11-30T08:00:00.000Z')
+    expect(toEntry(message('2027-06-01T00:00:00Z'))!.created_at).toBe('2026-12-21T12:00:00.000Z')
   })
 })
 

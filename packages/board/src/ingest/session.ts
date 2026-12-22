@@ -15,9 +15,10 @@ export const STREAK = 3
 const FINDINGS = 40
 
 export type Said = { text: string; day?: string | undefined }
-export type Tool = { calls: number; failed: number; streak: number; longest: number; model?: string | undefined }
-export type Signal = { feeling: Feeling; quote: string; day?: string | undefined; model?: string | undefined }
-export type Marked = { kind: Kind; text: string; model?: string | undefined }
+export type Tool = { calls: number; failed: number; streak: number; longest: number; model?: string | undefined; at?: string | undefined }
+/** `at` is when it happened, as a post says it. */
+export type Signal = { feeling: Feeling; quote: string; day?: string | undefined; at?: string | undefined; model?: string | undefined }
+export type Marked = { kind: Kind; text: string; at?: string | undefined; model?: string | undefined }
 export type Session = {
   /** The session's ID, or one made from how it begins. */
   id: string
@@ -34,6 +35,7 @@ export type Session = {
   left: { elsewhere: number; vault: number; unread: number }
 }
 
+const timeOf = (at: string | undefined) => (at && !Number.isNaN(Date.parse(at)) ? new Date(at).toISOString() : undefined)
 const dayOf = (at: string | undefined) => (at && !Number.isNaN(Date.parse(at)) ? new Date(at).toISOString().slice(0, 10) : undefined)
 const capped = <T>(list: T[], most: number) => (list.length > most ? list.splice(0, list.length - most) : [])
 
@@ -53,6 +55,8 @@ export async function readSession(path: string): Promise<Session | null> {
   let closing: Said | null = null
   /** This turn read the private vault, so what the agent says in it isn't taken. */
   let hidden = false
+  /** The last time the log said: a tool's result doesn't always. */
+  let last: string | undefined
 
   const close = () => {
     if (closing) session.closings.push(closing)
@@ -86,10 +90,12 @@ export async function readSession(path: string): Promise<Session | null> {
       tool.calls++
       tool.streak = event.failed ? tool.streak + 1 : 0
       if (event.failed) tool.failed++
-      if (tool.streak > tool.longest) Object.assign(tool, { longest: tool.streak, model: event.model })
+      if (tool.streak > tool.longest) Object.assign(tool, { longest: tool.streak, model: event.model, at: last })
     } else {
       begins ??= `${event.type}\n${event.at}\n${event.text}`
       const day = dayOf(event.at)
+      const at = timeOf(event.at)
+      last = at ?? last
       session.day ??= day
       if (event.type === 'agent') uses(event.model)
       if (event.type === 'josh' && !event.midTurn) {
@@ -105,7 +111,7 @@ export async function readSession(path: string): Promise<Session | null> {
         closing = { text: event.text, day }
         for (const line of markedLines(event.text)) {
           const key = `${line.kind}\n${line.text}`
-          if (!seen.has(key)) session.marked.push({ ...line, model: event.model })
+          if (!seen.has(key)) session.marked.push({ ...line, model: event.model, at })
           seen.add(key)
         }
         capped(session.marked, FINDINGS)
@@ -114,7 +120,7 @@ export async function readSession(path: string): Promise<Session | null> {
         ;(first.length < FIRST ? first : session.josh).push({ text: event.text, day })
         capped(session.josh, LAST)
         const feeling = spoke ? feelingOf(event.text) : null
-        if (feeling) session.signals.push({ feeling, quote: event.text, day, model })
+        if (feeling) session.signals.push({ feeling, quote: event.text, day, at, model })
         capped(session.signals, FINDINGS)
       }
     }

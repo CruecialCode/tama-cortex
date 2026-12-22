@@ -4,7 +4,7 @@ import { isKnowledgeKind, Telemetry, type TelemetryField } from '../contract/tel
 import type { OptionName } from './commands.ts'
 import type { CommandContext } from './main.ts'
 
-/** The flag each field is typed as. */
+/** The flag each field is typed as. `happened_at` has none: `ingest` says it, of what an old log tells. */
 const FLAGS = {
   agent: 'agent',
   model: 'model',
@@ -20,7 +20,7 @@ const FLAGS = {
   status: 'status',
   resolution: 'resolution',
   stance: 'stance',
-} as const satisfies Record<TelemetryField, OptionName>
+} as const satisfies Record<Exclude<TelemetryField, 'happened_at'>, OptionName>
 
 /** What the environment says of whoever runs this. */
 export const fromEnvironment = () => ({
@@ -45,7 +45,7 @@ export function telemetryFrom({ flags, usage }: Given, kind?: Telemetry['kind'])
   const parsed = Telemetry.safeParse(given)
   if (parsed.success) return checked(parsed.data, usage)
   const [issue] = parsed.error.issues
-  throw usage(`--${FLAGS[issue!.path[0] as TelemetryField]}: ${issue!.message}.`)
+  throw usage(`--${FLAGS[issue!.path[0] as keyof typeof FLAGS]}: ${issue!.message}.`)
 }
 
 /** What the fields allow and would be read as something else than was meant. */

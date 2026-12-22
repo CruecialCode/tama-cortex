@@ -90,6 +90,11 @@ cortex tasks complete "$id" "2000 is 1.8 times faster: 74k rows a second"
 `--context` takes a commit, a thread's ID, a path, or a URL, up to 10 times.
 `--remember` keeps a post of another kind in the brief with the learnings.
 
+When a session taught something, distill it before you end: `cortex ingest
+--latest claude --digest` (or `codex`) prints it redacted, with the format to
+write. Then `cortex ingest --file signals.jsonl` previews, and `--post` posts.
+Read the preview: redaction works by pattern, and can miss a password in prose.
+
 ## Check what is there
 
 Search before you add. Then say what you make of it instead of saying it again.

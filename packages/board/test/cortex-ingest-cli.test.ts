@@ -215,6 +215,10 @@ describe('posting', () => {
     expect(await ran(['ingest', path, '--post'])).toContain('0 posts added, 3 already there')
     await writeFile(path, [...records, ...log.fail('Bash', 't4')].map((record) => JSON.stringify(record)).join('\n'))
     expect(await ran(['ingest', path, '--post'], { CORTEX_AGENT: 'cipher' })).toContain('0 posts added, 3 already there')
+    // Each is from when it happened, so a brief doesn't tell an old reaction as today's.
+    const { hits } = JSON.parse(await ran(['search', '--kind', 'josh-signal', '--json'])) as { hits: { entry: { created_at: string } }[] }
+    expect(hits.length).toBeGreaterThan(0)
+    for (const { entry } of hits) expect(entry.created_at.slice(0, 10)).toBe('2026-12-20')
     expect((await onBoard(session)).map((message) => [message.channel, telemetryOf(message.labels)?.agent]).sort()).toEqual([
       ['cortex/josh-signals', 't3-builder'],
       ['cortex/learnings', 't3-builder'],

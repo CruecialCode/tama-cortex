@@ -124,21 +124,21 @@ export function fromSession(session: Session, who: Who): Drafts | { missing: str
     else drafts.skipped.push(`a ${String(fields.kind)}: ${result.field ? `${result.field}: ` : ''}${result.why}`)
   }
 
-  for (const { feeling, quote, day, model } of session.signals) {
+  for (const { feeling, quote, day, at, model } of session.signals) {
     // Redacted whole, and only then cut: half a key is a shape no pattern knows.
     const clean = redact(quote)
     const text = `Josh ${feeling.did}${day ? ` on ${day}` : ''} (found by rule in a session log): "${oneLine(clean.text, QUOTE_MAX)}"`
-    draft(text, model, { kind: 'josh-signal', josh_sentiment: feeling.sentiment }, clean.found)
+    draft(text, model, { kind: 'josh-signal', josh_sentiment: feeling.sentiment, happened_at: at }, clean.found)
   }
   for (const [name, tool] of session.tools) {
     if (tool.longest < STREAK) continue
     const model = who.flags.model ?? exact(tool.model)
     const text = `${toolName(name)} failed ${tool.longest} times in a row${model ? ` on ${model}` : ''} in one session: ${tool.failed} of its ${tool.calls} calls failed (counted from the session log).`
-    draft(text, tool.model, { kind: 'model-struggle' })
+    draft(text, tool.model, { kind: 'model-struggle', happened_at: tool.at })
   }
   for (const line of session.marked) {
     const clean = redact(line.text)
-    draft(oneLine(clean.text, MARKED_MAX), line.model, { kind: line.kind }, clean.found)
+    draft(oneLine(clean.text, MARKED_MAX), line.model, { kind: line.kind, happened_at: line.at }, clean.found)
   }
   return missing.size > 0 ? { missing: [...missing] } : drafts
 }

@@ -39,6 +39,8 @@ cortex log "<Josh's reaction or steer>" --kind josh-signal --sentiment <delighte
 cortex log "<where your model fails or does well>" --kind <model-struggle|model-win>
 ```
 
+When a session taught something, distill it before you end: `cortex ingest --latest <claude|codex> --digest` says how.
+
 **Hold each other to the goal.** Challenge other models' weak posts with evidence. Flag drift when anyone puts off failing work or follows its own goal, even if a person plays along. Never close a flag about yourself.
 
 ```bash
