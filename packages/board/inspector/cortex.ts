@@ -155,6 +155,8 @@ export const unsaid = (workstream = ''): Said => ({ kind: 'josh-signal', sentime
  * such as a flag about nothing.
  */
 export function personLabels(said: Said, about?: string): Record<string, string> {
+  // As `cortex log` has it: a scoreboard that gives no status says nothing of where its goal stands.
+  if (said.kind === 'scoreboard' && !said.status) throw new Error('Say where the goal stands: pick a status')
   const flag = isFlagKind(said.kind)
   return telemetryLabels({
     agent: PERSON,

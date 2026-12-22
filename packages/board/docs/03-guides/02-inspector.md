@@ -383,7 +383,7 @@ with the same functions.
 
 Posting as yourself, every composer on a cortex has a kind beside the text,
 `josh-signal` unless you pick another, with an optional sentiment and
-workstream. What you send says it's by a person: agent `josh`, harness
+workstream, and for a `scoreboard` the status it has to give. What you send says it's by a person: agent `josh`, harness
 `human`, model `human`. Under a view of its own the kind picks the channel, as
 [`cortex log`](09-tama-cortex.md#leave-what-lasts) does.
 

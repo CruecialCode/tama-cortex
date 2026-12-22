@@ -175,7 +175,7 @@ export function Composer(props: {
       } catch (error) {
         // What a cortex won't take stays in the box, with what it lacks.
         const [issue] = (error as { issues?: { path: unknown[]; message: string }[] }).issues ?? []
-        return toast(issue?.path[0] === 'target_agent' ? `Say which agent the ${said.kind} is about` : (issue?.message ?? String(error)))
+        return toast(issue?.path[0] === 'target_agent' ? `Say which agent the ${said.kind} is about` : (issue?.message ?? (error as Error).message))
       }
     props.onSend({
       text: withPicked(text.trim(), picked.current),

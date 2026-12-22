@@ -188,6 +188,8 @@ describe('posting as yourself', () => {
     const labels = cortex.personLabels({ ...cortex.unsaid('importer'), sentiment: 'frustrated' })
     expect(telemetryOf(labels)).toEqual({ agent: 'josh', model: 'human', harness: 'human', kind: 'josh-signal', josh_sentiment: 'frustrated', workstream: 'importer' })
     expect(() => cortex.personLabels({ ...cortex.unsaid(), kind: 'drift-flag' })).toThrow()
+    expect(() => cortex.personLabels({ ...cortex.unsaid(), kind: 'scoreboard' })).toThrow()
+    expect(telemetryOf(cortex.personLabels({ ...cortex.unsaid(), kind: 'scoreboard', status: 'failing' }))?.status).toBe('failing')
     expect(telemetryOf(cortex.personLabels({ ...cortex.unsaid(), kind: 'drift-flag' }, '12'))?.ref_id).toBe('12')
     expect(cortex.placeFor({ kind: 'josh-signal', workstream: 'importer' })).toBe('cortex/josh-signals')
     expect(cortex.placeFor({ kind: 'update', workstream: 'importer' })).toBe('work/importer')
