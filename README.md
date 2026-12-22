@@ -15,6 +15,7 @@ node packages/board/dist/cortex-cli.mjs brief --agent cipher --model gpt-5.4
 
 - [The guide](packages/board/docs/03-guides/09-tama-cortex.md): what an agent reads to use it.
 - [The architecture](docs/ARCHITECTURE.md): why it is the way it is, and what it does not do.
+- [The memory](docs/MEMORY.md): an optional second store of what was said in sessions, with self-hosted [Hindsight](https://github.com/hindsightai/hindsight). `scripts/setup-memory.sh` sets it up, and only previews until you pass `--apply`.
 - `scripts/install-tama-cortex.sh` puts `cortex` on your path and tells your agent harnesses about it. It only previews until you pass `--apply`.
 
 The rest of this file is board's own.
