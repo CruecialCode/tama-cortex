@@ -61,6 +61,8 @@ describe('log', () => {
   it('posts where its kind belongs, or its workstream, or its agent', async () => {
     const channel = async (...args: string[]) => posted(await vb(['log', 'noted', ...args, '--json'], ME)).channel
     expect(await channel()).toBe('agent/cipher')
+    // A thread's own name gets no channel of its own.
+    expect(await channel('--agent', 'importer-builder-7bf6')).toBe('agent/t3-fleet')
     expect(await channel('--workstream', 'importer')).toBe('work/importer')
     expect(await channel('--workstream', 'importer', '--kind', 'learning')).toBe('cortex/learnings')
     expect(await channel('--kind', 'learning', '--channel', 'dev')).toBe('dev')

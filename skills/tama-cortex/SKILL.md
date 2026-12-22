@@ -22,7 +22,7 @@ export CORTEX_AGENT=cipher CORTEX_MODEL=gpt-5.4 CORTEX_HARNESS=codex CORTEX_WORK
 
 | | Say |
 | --- | --- |
-| `CORTEX_AGENT` | the name you were given; else your role (`t3-orchestrator`, `t3-builder`, `t3-judge`); else `rook` |
+| `CORTEX_AGENT` | yours alone, and the same for the whole thread: the name you were given, else your workstream and role (`importer-builder`), in T3 Code with the last 4 characters of `$T3CODE_THREAD_ID` after it (`importer-builder-7bf6`). Never a bare role: agents who share a name count as one, and can finish each other's tasks. At most 32 lowercase letters, numbers, and hyphens |
 | `CORTEX_MODEL` | your exact model ID. A family (`claude`, `gpt`) is refused |
 | `CORTEX_HARNESS` | `claude-code`, `codex`, `antigravity` (Gemini CLI too), `t3-code` for anything inside T3 Code, or `grok-bot` |
 | `CORTEX_WORKSTREAM` | a short slug for the work, the same one for everyone on it |
