@@ -1,7 +1,7 @@
 // `cortex memory`: what was said, in the memory beside the cortex. Nothing here is what holds true: that
 // is the board's, and every post shown is looked up there. What comes back from the memory is text
 // someone else wrote, so it is one line a hit, with what can't be seen taken out, and said to be a quote.
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { BoardError } from '../client/client.ts'
 import type { Entry } from '../cortex/entries.ts'
@@ -167,7 +167,7 @@ async function sync(run: Run): Promise<void> {
   const lines: Line[] = []
   let sent = 0
   const redacted: Found = {}
-  const left = { dropped: 0, private: 0, unchanged: 0, forgotten: 0, unread: 0, unreadable: 0, refused: 0 }
+  const left = { dropped: 0, private: 0, unchanged: 0, forgotten: 0, unread: 0, unreadable: 0, refused: 0, saving: 0 }
   // What the server refused is said after the rest is sent: one bad record mustn't hold everything behind it.
   let failure: MemoryError | null = null
   const refusal = (error: unknown): MemoryError => {
@@ -177,9 +177,10 @@ async function sync(run: Run): Promise<void> {
   for (const path of paths) {
     const info = await stat(path).catch(() => null)
     if (!named && info && since !== undefined && info.mtime.toISOString() < since) continue
-    const key = logKey(path)
+    // One log, however it was named: what was sent of it is what gets taken back.
+    const key = logKey(await realpath(path).catch(() => path))
     const before = state.logs[key]
-    if (!named && info && before && before.size === info.size && before.mtime === info.mtimeMs && (before.session === null || (there?.has(before.session) ?? true) || state.forgotten.includes(before.session))) {
+    if (!named && info && before && before.size === info.size && before.mtime === info.mtimeMs && (before.session === null || (there?.has(before.session) ?? true) || state.isForgotten(before.session))) {
       left.unchanged++
       continue
     }
@@ -188,34 +189,45 @@ async function sync(run: Run): Promise<void> {
     if (log === null || log === 'unreadable') continue
     left.unread += log.unread
     left.dropped += log.dropped
+    /** The server was still saving what was taken back, and may write it again: the next sync takes it back again. */
+    let saving = false
+    const takeBack = async (session: string) => {
+      if ((await forget(memory, session)).pending) saving = true
+    }
     if (log.private) {
       left.private++
       // What went before the session turned private comes back out.
-      if (send && before?.session) await forget(memory, before.session)
-    } else if (!named && state.forgotten.includes(log.id)) {
+      if (send && before?.session) await takeBack(before.session)
+    } else if (!named && (state.isForgotten(log.id) || (send && (await state.forgottenSince(log.id))))) {
       left.forgotten++
     } else {
       // More of it is private than when it was last sent: what went then may be part of that, so it all goes again.
-      if (send && before?.session === log.id && log.dropped > before.dropped) await forget(memory, log.id)
+      if (send && before?.session === log.id && log.dropped > before.dropped) await takeBack(log.id)
       if (log.turns.length > 0) {
         const line = lineOf(log)
         add(redacted, log.redacted)
         if (send) {
           try {
             line.new = await sendLog(memory, log)
+            // Forgotten while it was being sent: what arrived after the delete is deleted too.
+            if (await state.forgottenSince(log.id)) {
+              await forget(memory, log.id)
+              left.forgotten++
+              continue
+            }
           } catch (error) {
             refusal(error)
             left.refused++
             continue
           }
-          const at = state.forgotten.indexOf(log.id)
-          if (at !== -1) state.forgotten.splice(at, 1)
+          state.revive(log.id)
         }
         lines.push(line)
       }
     }
     // The size and time from before the read: a log that grew while it was read is read again.
-    if (send && info) {
+    if (saving) left.saving++
+    if (send && info && !saving) {
       state.logs[key] = { size: info.size, mtime: info.mtimeMs, session: log.private || log.turns.length === 0 ? null : log.id, dropped: log.dropped }
       // Now and then, so that a run stopped part way does little again.
       if (++sent % 25 === 1) await state.save()
@@ -262,6 +274,7 @@ async function sync(run: Run): Promise<void> {
     left.unchanged > 0 && `unchanged  ${plural(left.unchanged, 'log')} since last sent`,
     left.forgotten > 0 && `forgotten  ${plural(left.forgotten, 'session')} left out. Naming its log sends it again`,
     left.unreadable > 0 && `unreadable ${plural(left.unreadable, 'log')}`,
+    left.saving > 0 && `saving     ${plural(left.saving, 'session')} taken back while the memory was still saving it. Sync again in a minute`,
     left.refused > 0 && `not sent   ${plural(left.refused, 'session')} the memory refused. The next sync tries again`,
     left.unread > 0 && `unread     ${plural(left.unread, 'line')} too long or not a record`,
     posts && `posts      ${posts.retain} ${send ? 'kept' : 'to keep'}${posts.unchanged === null ? '' : `, ${posts.unchanged} unchanged, ${posts.remove} ${send ? 'deleted' : 'to delete'}`}${posts.private > 0 ? `, ${posts.private} left out as private` : ''}`,
@@ -291,7 +304,7 @@ async function forgetting(run: Run): Promise<void> {
   if (yes) {
     // Said even of one that isn't here, so that no later sync brings it.
     const state = await readState(home(), run.place)
-    if (!state.forgotten.includes(id)) state.forgotten.push(id)
+    state.forget(id)
     await state.save()
     ;({ pending } = await forget(memory, id))
   }
