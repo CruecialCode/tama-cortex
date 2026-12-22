@@ -231,8 +231,8 @@ async function sync(run: Run): Promise<void> {
   if (corpusNow.board === null) noPosts = corpusNow.why
   else {
     const copies = copiesOf(corpusNow.entries)
-    const changes = there === null ? null : changesFor(copies.items, await memory.documents())
     try {
+      const changes = there === null ? null : changesFor(copies.items, await memory.documents())
       if (send && changes) await sendKnowledge(memory, changes)
       posts = { retain: changes?.retain.length ?? copies.items.length, unchanged: changes?.unchanged ?? null, remove: changes?.remove.length ?? null, redacted: copies.redacted, private: copies.private }
     } catch (error) {
