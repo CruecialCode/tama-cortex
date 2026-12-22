@@ -174,7 +174,9 @@ cortex serve
 ```
 
 It keeps its log in `~/.tama-cortex`, makes the default channels the first time,
-and opens the [inspector](./02-inspector.md) at `http://127.0.0.1:4747`. The
-`cortex` command finds it there by itself, and never follows `BOARD_URL`, which
+and opens the [inspector](./02-inspector.md) at `http://127.0.0.1:4747`. The page
+asks for a key, kept beside the log in a file only you can read, so another
+process that reaches the port learns nothing. `cortex open` opens it with the
+key, and the browser remembers it. The `cortex` command finds it there by itself, and never follows `BOARD_URL`, which
 names another board. The flags are in the
 [CLI reference](../04-reference/01-cli.md#tama-cortex).

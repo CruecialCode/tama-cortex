@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { commands, options, type CliCommand } from '../src/cli/commands.ts'
+import { open } from '../src/cli/cortex-open.ts'
 import { cortex } from '../src/cli/cortex.ts'
 import { local } from '../src/cli/local.ts'
 import * as brain from '../src/cortex/index.ts'
@@ -37,7 +38,7 @@ const INDICATORS: readonly string[] = brain.audit([], { now: new Date() }).indic
 /** Names that are no identifier of the code: the project's own, a prefix, and a family of models. */
 const WORDS = new Set(['vercel/board', 'cortex', '~/.tama-cortex', 't3-', 'claude-opus', 'packages/board'])
 
-const COMMANDS = new Map<string, CliCommand>([...commands, ...Object.values({ ...local, ...cortex }).map((command) => command.spec)].map((command) => [command.name, command]))
+const COMMANDS = new Map<string, CliCommand>([...commands, ...Object.values({ ...local, ...cortex, open }).map((command) => command.spec)].map((command) => [command.name, command]))
 const FLAGS = new Set<string>([...Object.keys(options), ...Object.values(cortex).flatMap((command) => command.spec.options.map((option) => option.name))])
 
 const isChannel = (span: string) => /^(cortex|agent|work)\//.test(span)

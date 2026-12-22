@@ -1,5 +1,17 @@
 // What `brief`, `audit`, and `search` share: when `--since` is, and one value out of a list.
+import { readEntries, type Entry } from '../cortex/entries.ts'
 import type { CommandContext } from './main.ts'
+
+/**
+ * Every post on the cortex. A board that isn't one is left alone: a team's holds what nobody asked to
+ * have read whole, and its own words would mean nothing here.
+ */
+export async function corpus({ client, usage }: Pick<CommandContext, 'client' | 'usage'>, options: { since?: string } = {}): Promise<Entry[]> {
+  const board = client()
+  const { channels } = await board.channels({ prefix: 'cortex/', limit: 1 })
+  if (channels.length === 0) throw usage("This board isn't a Tama Cortex: it has no cortex/ channels. To search a board's channel, use vb read <CHANNEL> --text <PHRASE>. To run a cortex, use cortex serve.")
+  return readEntries(board, options)
+}
 
 const UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 }
 

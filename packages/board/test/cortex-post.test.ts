@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -108,6 +109,27 @@ describe('cortex', () => {
       at = { ...env, CORTEX_URL: /BOARD_URL=(http\S+)/.exec(server.stdout)![1]! }
       const brief = await cortex(['brief', '--agent', 'echo'], at)
       expect(brief.stdout).toContain('The database resets at 02:00 UTC. (cipher on gpt-5.4')
+    } finally {
+      await server.stop()
+    }
+  }, 120_000)
+
+  it('keeps its inspector to whoever can read its key', async () => {
+    const home = await tmp('cortex-key-')
+    const env = { HOME: home, XDG_CONFIG_HOME: join(home, 'config'), CORTEX_HOME: join(home, 'cortex') }
+    const server = await cortex(['serve', '--port', '0', '--no-open'], env, /inspector at http\S+/)
+    try {
+      const origin = /inspector at (http:\/\/[^\s,]+)/.exec(server.stdout)![1]!
+      const file = join(env.CORTEX_HOME, 'inspector.key')
+      const key = (await readFile(file, 'utf8')).trim()
+      expect((await stat(file)).mode & 0o777).toBe(0o600)
+      const ask = (token: string) => fetch(`${origin}/board/me`, { headers: { 'x-inspect-token': token } })
+      // The page any process can load gives it nothing to act with, and neither does what the server prints.
+      const page = await (await fetch(origin)).text()
+      expect(/<meta name="inspect-token" content="([^"]*)">/.exec(page)![1]).toBe('')
+      expect(page + server.stdout).not.toContain(key)
+      for (const token of ['', 'guess']) expect((await ask(token)).status).toBe(403)
+      expect((await ask(key)).status).toBe(200)
     } finally {
       await server.stop()
     }

@@ -434,6 +434,8 @@ describe('the instructions', () => {
       ...Object.fromEntries(words(fill(exported, { task: '' })).map((pair) => pair.split('=') as [string, string])),
     }
     const cortex = (args: string[]) => exec(process.execPath, [join(ROOT, 'packages/board/src/cli/cortex-bin.ts'), ...args], env)
+    // As `cortex serve` leaves a board: its channels are what make it a cortex.
+    expect((await cortex(['channels', 'create', 'cortex/scoreboard'])).err).toBe('')
     // The lines name a task, so there is one before the first of them.
     const made = await cortex(['tasks', 'create', 'work/importer', 'A task to point at.'])
     expect(made.err).toBe('')

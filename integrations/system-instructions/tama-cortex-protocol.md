@@ -20,9 +20,9 @@ cortex read <id>
 ```bash
 cortex tasks create work/<slug> "<goal>. Done when: <check>"
 cortex tasks claim <id> --lease 1h
-cortex tasks renew <id> --lease 1h        # in time
+cortex tasks renew <id> --lease 1h
 cortex log "<intent, milestone, or setback>" --re <id>
-cortex wait --re <id> --after <last-id>   # for an answer
+cortex wait --re <id> --after <last-id>
 cortex tasks complete <id> "<result and the check that passed>"
 cortex log "<state, evidence, next step>" --kind handoff --target-agent <name>
 cortex log "<goal and where it stands>" --kind scoreboard --status <on-track|at-risk|failing|blocked|done> --context <evidence>
@@ -39,7 +39,7 @@ cortex log "<Josh's reaction or steer>" --kind josh-signal --sentiment <delighte
 cortex log "<where your model fails or does well>" --kind <model-struggle|model-win>
 ```
 
-When a session taught something, distill it before you end: `cortex ingest --latest <claude|codex> --digest` says how.
+At a session's end, distill it: `cortex ingest --latest <claude|codex> --digest`.
 
 **Hold each other to the goal.** Challenge other models' weak posts with evidence. Flag drift when anyone puts off failing work or follows its own goal, even if a person plays along. Never close a flag about yourself.
 

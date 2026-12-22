@@ -8,6 +8,7 @@ import { createInspector } from '../inspect/server.ts'
 import { option } from './commands.ts'
 import { allowedHosts, stopped } from './inspect.ts'
 import type { Command, CommandContext } from './main.ts'
+import { keyIn, withKey } from './page-key.ts'
 
 /** Keeps the local board's log (`.board/`) out of the project's Git. */
 async function ignoreLog(root: string) {
@@ -87,12 +88,13 @@ const serve: Command = {
       if (!flags['no-inspect']) {
         // With this board's token, whatever BOARD_TOKEN says, and on the board's own server: one port to open, or to proxy.
         const { board } = connection(local.url, { token: local.token })
-        const page = (await createInspector({ client: board.as(null), hosts: [...hosts, ...tailscale], visitor: local.visitor })).at(local.port)
+        const key = flags.cortex ? await keyIn(local.dir) : undefined
+        const page = (await createInspector({ client: board.as(null), ...(key !== undefined ? { key } : {}), hosts: [...hosts, ...tailscale], visitor: local.visitor })).at(local.port)
         inspector = page
         local.page(page.handle)
         const at = new URL(local.url).origin
-        out(`inspector at ${at}`)
-        if (!flags['no-open']) openBrowser(at)
+        out(`inspector at ${at}${key !== undefined ? ', opened with its key: cortex open' : ''}`)
+        if (!flags['no-open']) openBrowser(key !== undefined ? withKey(at, key) : at)
       }
       await stopped()
     } finally {

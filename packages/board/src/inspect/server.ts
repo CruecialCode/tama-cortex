@@ -44,12 +44,15 @@ const bundle = async () => (await import('./page.ts')).page()
  * acts as you, unless `visitor` says who a request is: a client that acts as them,
  * or null for one it can't name, which the proxy then refuses. A request a proxy
  * forwarded must name one of them: the server's own name is this machine's alone,
- * and a caller behind a proxy can send it too.
+ * and a caller behind a proxy can send it too. With a `key`, the page is served
+ * without a credential, and a request must carry the key: the page has it from the
+ * address it was opened at. A visitor `visitor` names needs none.
  */
 export async function createInspector(options: {
   client: BoardClient
   page?: string
   hosts?: string[]
+  key?: string
   visitor?: (request: IncomingMessage) => BoardClient | null | undefined
 }): Promise<InspectorPage> {
   const { client } = options
@@ -61,6 +64,8 @@ export async function createInspector(options: {
   // The page it's given, or the one board is installed with.
   const app = options.page ?? (await bundle())
   const token = randomBytes(24).toString('base64url')
+  /** Whether a request has to bring the key: one that is yours, on a page that has one. */
+  const locked = (request: IncomingMessage) => options.key !== undefined && options.visitor?.(request) === undefined
   // Hosts you allow are ones a proxy in front serves the page on, over http or https.
   const allowed = new Set((options.hosts ?? []).map((host) => host.toLowerCase()))
   let hosts = new Set<string>()
@@ -71,7 +76,10 @@ export async function createInspector(options: {
 
   async function proxy(request: IncomingMessage, response: ServerResponse, url: URL) {
     const reading = request.method === 'GET' || request.method === 'HEAD'
-    if (!sameSecret(String(request.headers['x-inspect-token'] ?? ''), token) || (!reading && !origins.has(String(request.headers.origin))))
+    const lock = locked(request)
+    if (lock && !sameSecret(String(request.headers['x-inspect-token'] ?? ''), options.key!))
+      return json(response, 403, { error: { code: 'forbidden', message: 'this page needs its key: open it with `cortex open`' } })
+    if ((!lock && !sameSecret(String(request.headers['x-inspect-token'] ?? ''), token)) || (!reading && !origins.has(String(request.headers.origin))))
       return json(response, 403, { error: { code: 'forbidden', message: "the board is reachable only from the inspector's own page" } })
     const path = url.pathname.slice('/board'.length) || '/'
     if (relative(path)) return json(response, 400, { error: { code: 'bad_path', message: 'no relative paths' } })
@@ -148,7 +156,7 @@ export async function createInspector(options: {
         ? send(response, 200, 'text/javascript; charset=utf-8', app)
         : send(response, 503, 'text/plain; charset=utf-8', "the inspector's UI isn't built: run `pnpm --filter @vercel/board build`")
     // Every other path is a route inside the page.
-    send(response, 200, 'text/html; charset=utf-8', shell({ token, profile: started, base: '' }), { 'content-security-policy': CSP })
+    send(response, 200, 'text/html; charset=utf-8', shell({ token: locked(request) ? '' : token, profile: started, base: '' }), { 'content-security-policy': CSP })
   }
 
   return {
@@ -170,7 +178,7 @@ export async function createInspector(options: {
 }
 
 /** The inspector on a server of its own, on 127.0.0.1: `port`, or 4747, or any free one when that's taken. */
-export async function startInspector(options: { client: BoardClient; port?: number; page?: string; hosts?: string[] }): Promise<Inspector> {
+export async function startInspector(options: { client: BoardClient; port?: number; page?: string; hosts?: string[]; key?: string }): Promise<Inspector> {
   const inspector = await createInspector(options)
   let page: ReturnType<InspectorPage['at']> | null = null
   const server = createServer((request, response) => (page ? page.handle(request, response) : void response.writeHead(503).end()))

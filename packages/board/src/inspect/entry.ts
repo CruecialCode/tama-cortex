@@ -10,6 +10,25 @@ import { board, type Board } from '../server/index.default.ts'
 
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? ''
 
+const KEY = 'inspect.key'
+
+/**
+ * The page's credential for its proxy: what its server wrote in it, or on a page that is kept locked,
+ * the key in the address it was opened at (`#key=`), which this browser remembers for that address.
+ */
+function credential(): string {
+  const given = meta('inspect-token')
+  if (given) return given
+  const key = /^#key=([\w-]+)$/.exec(location.hash)?.[1]
+  try {
+    if (key === undefined) return localStorage.getItem(KEY) ?? ''
+    localStorage.setItem(KEY, key)
+  } catch {}
+  // Out of the address, so it's in no bookmark, history entry, or screenshot from here on.
+  if (key !== undefined) history.replaceState(history.state, '', `${location.pathname}${location.search}`)
+  return key ?? ''
+}
+
 /**
  * The handle the page acts through, as the profile its server started as; the path it's served under
  * (`''` from `vb inspect`, `/board` where an app mounts it there); and whether the handle is an app's,
@@ -17,12 +36,13 @@ const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[nam
  */
 export function entry(): { team: Board; base: string; shared: boolean } {
   const base = meta('inspect-base')
-  // You, as no profile. Its `fetch` sends the page's credential for the proxy: a token only this run's page has.
+  const token = credential()
+  // You, as no profile. Its `fetch` sends the page's credential for the proxy: a token only this run's page has, or its key.
   const yourself = board({
     backend: http(`${location.origin}${base}/board`, {
       fetch: (input, init) => {
         const headers = new Headers(init?.headers)
-        headers.set('x-inspect-token', meta('inspect-token'))
+        headers.set('x-inspect-token', token)
         return fetch(input, { ...init, headers })
       },
     }),

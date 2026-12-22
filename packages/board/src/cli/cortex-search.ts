@@ -1,9 +1,8 @@
 import { HARNESSES, KINDS, SENTIMENTS } from '../contract/telemetry.ts'
-import { readEntries } from '../cortex/entries.ts'
 import { source } from '../cortex/markdown.ts'
 import { search as searchIn } from '../cortex/search.ts'
 import { option } from './commands.ts'
-import { oneOf, sinceFlag } from './cortex-read.ts'
+import { corpus, oneOf, sinceFlag } from './cortex-read.ts'
 import type { Command } from './main.ts'
 
 export const search: Command = {
@@ -44,7 +43,7 @@ export const search: Command = {
       since: sinceFlag({ flags, usage }, now),
       ...(limit !== undefined ? { limit: Number(limit) } : {}),
     }
-    const hits = searchIn(await readEntries(client(), query.since !== undefined ? { since: query.since } : {}), query)
+    const hits = searchIn(await corpus({ client, usage }, query.since !== undefined ? { since: query.since } : {}), query)
     if (flags.json) result({ hits })
     else if (hits.length === 0) out('nothing matches')
     else out(hits.map(({ entry, excerpt }) => `#${entry.id}  ${entry.telemetry?.kind ?? 'untagged'}  ${entry.channel}  ${source(entry, now)}\n      ${excerpt}`).join('\n'))

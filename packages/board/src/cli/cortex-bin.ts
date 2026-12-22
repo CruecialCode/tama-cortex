@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // `cortex`: the same CLI as `board`, on your local Tama Cortex. It never follows BOARD_URL: that names
 // a team's board as often as not, and what agents write here about a person isn't for a team.
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { home, open } from './cortex-open.ts'
 import { cortex } from './cortex.ts'
 import { exit } from './exit.ts'
 import { exitCode, failureDocument, formatFailure, type Failure } from './failure.ts'
@@ -32,7 +31,7 @@ const serve: Command = {
   },
   run(args, context) {
     context.flags.port ??= PORT
-    context.flags.dir ??= process.env.CORTEX_HOME || join(homedir(), '.tama-cortex')
+    context.flags.dir ??= home()
     context.flags.cortex = true
     return local.serve!.run(args, context)
   },
@@ -53,7 +52,7 @@ function said(failure: Failure): Failure {
 let code: number | undefined
 main(process.argv.slice(2), {
   name: 'cortex',
-  commands: { ...cortex, ...local, serve },
+  commands: { ...cortex, open, ...local, serve },
   onError(given, { json }) {
     const failure = said(given)
     process.stderr.write(`${json ? JSON.stringify(failureDocument(failure)) : terminalText(formatFailure(failure))}\n`)

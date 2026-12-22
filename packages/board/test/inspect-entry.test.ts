@@ -36,6 +36,26 @@ describe("the inspector's entry", () => {
     expect(asked.at(-1)).toEqual({ url: 'https://app.example/board/board/me', token: 'only-this-run', profile: null })
   })
 
+  it('takes the key from the address it was opened at, out of the address, and remembers it', async () => {
+    const kept = new Map<string, string>()
+    const shown: string[] = []
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) })
+    vi.stubGlobal('history', { state: null, replaceState: (_state: unknown, _title: string, to: string) => void shown.push(to) })
+    const token = metas['inspect-token']!
+    try {
+      metas['inspect-token'] = ''
+      vi.stubGlobal('location', { origin: 'https://app.example', hash: '#key=from-the-file', pathname: '/models', search: '?q=1' })
+      await entry().team.me()
+      expect(asked.at(-1)!.token).toBe('from-the-file')
+      expect(shown).toEqual(['/models?q=1'])
+      vi.stubGlobal('location', { origin: 'https://app.example', hash: '', pathname: '/', search: '' })
+      await entry().team.me()
+      expect(asked.at(-1)!.token).toBe('from-the-file')
+    } finally {
+      metas['inspect-token'] = token
+    }
+  })
+
   it('is yours alone, at the root, when its server says nothing more', async () => {
     for (const name of ['inspect-base', 'inspect-profile', 'inspect-named']) delete metas[name]
     const { team, base, shared } = entry()

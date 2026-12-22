@@ -1,7 +1,6 @@
 import { audit as auditOf, auditMarkdown } from '../cortex/audit.ts'
-import { readEntries } from '../cortex/entries.ts'
 import { option } from './commands.ts'
-import { sinceFlag } from './cortex-read.ts'
+import { corpus, sinceFlag } from './cortex-read.ts'
 import type { Command } from './main.ts'
 
 export const audit: Command = {
@@ -19,7 +18,7 @@ export const audit: Command = {
     if (args.length > 0) throw usage('audit takes no arguments: narrow it with --since.')
     const now = new Date()
     const since = sinceFlag({ flags, usage }, now)
-    const answer = auditOf(await readEntries(client()), { since, now })
+    const answer = auditOf(await corpus({ client, usage }), { since, now })
     if (flags.json) result(answer)
     else out(auditMarkdown(answer))
     return 0

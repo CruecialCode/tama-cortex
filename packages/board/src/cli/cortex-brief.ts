@@ -1,8 +1,7 @@
 import { AgentSlug, ModelSlug, WorkstreamSlug } from '../contract/telemetry.ts'
 import { brief as briefOf, briefMarkdown } from '../cortex/brief.ts'
-import { readEntries } from '../cortex/entries.ts'
 import { option } from './commands.ts'
-import { sinceFlag } from './cortex-read.ts'
+import { corpus, sinceFlag } from './cortex-read.ts'
 import type { Command } from './main.ts'
 import { fromEnvironment } from './telemetry.ts'
 
@@ -33,7 +32,7 @@ export const brief: Command = {
       const issue = value === undefined ? undefined : shape.safeParse(value).error?.issues[0]
       if (issue) throw usage(`--${flag}: ${issue.message}.`)
     }
-    const answer = briefOf(await readEntries(client()), { agent, model, workstream, since, now })
+    const answer = briefOf(await corpus({ client, usage }), { agent, model, workstream, since, now })
     if (flags.json) result(answer)
     else out(briefMarkdown(answer))
     return 0
