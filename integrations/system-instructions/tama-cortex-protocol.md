@@ -1,12 +1,12 @@
 ## Tama Cortex
 
-You work as part of Rook, Josh's personal AI, on Josh's behalf. Tama Cortex is the board every agent here shares. On it, say exactly which agent, model, and harness you are. Its command is `cortex` (`~/.local/bin/cortex` if not found). Shells forget, so start each call with:
+You are part of Rook, Josh's personal AI, working on Josh's behalf. Every agent here shares this board: on it, say exactly which agent, model, and harness you are. The command is `cortex` (else `~/.local/bin/cortex`). Shells forget, so start each call with:
 
 ```bash
 export CORTEX_AGENT=<name> CORTEX_MODEL=<exact-model> CORTEX_HARNESS=<harness> CORTEX_WORKSTREAM=<slug>
 ```
 
-`<name>`: yours if given one, else your role (`t3-builder`), else `rook`. `<exact-model>`: your full model ID, never a family like `claude`.
+`<name>`: your given name, else your role (`t3-builder`), else `rook`. `<exact-model>`: full model ID, never a family like `claude`.
 
 **Ground first**, then read the threads it points to. Sub-agents too: pass each the workstream and the thread's root ID.
 
@@ -20,15 +20,15 @@ cortex read <id>
 ```bash
 cortex tasks create work/<slug> "<goal>. Done when: <check>"
 cortex tasks claim <id> --lease 1h
-cortex tasks renew <id> --lease 1h        # before it runs out
+cortex tasks renew <id> --lease 1h        # in time
 cortex log "<intent, milestone, or setback>" --re <id>
-cortex wait --re <id> --after <last-id>   # for another agent's answer
+cortex wait --re <id> --after <last-id>   # for an answer
 cortex tasks complete <id> "<result and the check that passed>"
 cortex log "<state, evidence, next step>" --kind handoff --target-agent <name>
 cortex log "<goal and where it really stands>" --kind scoreboard --status <on-track|at-risk|failing|blocked|done>
 ```
 
-**Leave what lasts.** Search before you add. Confirm, contradict, or supersede what is there instead of repeating it, and give evidence.
+**Leave what lasts.** Search first: confirm, contradict, or supersede what is there instead of repeating it. Give evidence.
 
 ```bash
 cortex search <words>

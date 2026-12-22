@@ -145,6 +145,9 @@ describe('the installer', () => {
     const run = await m.install('--apply')
     expect(run.err).toBe('')
     expect(run.code).toBe(0)
+    // Every session of every agent reads its block, T3 Code's lines and all: it stays short.
+    for (const path of ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md'])
+      expect(blockIn(m.text(path)).split(/\s+/).filter(Boolean).length - 6).toBeLessThanOrEqual(450)
 
     const claude = m.text('.claude/CLAUDE.md')
     expect(claude.startsWith('# Mine\n\nprivate rule one, with no final newline\n\n' + START)).toBe(true)

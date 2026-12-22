@@ -3,7 +3,7 @@
 // at all, and can put back what was there. A dry run and an apply build the same list of steps.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -579,7 +579,12 @@ function removal({ server, hooks }) {
     ...(hooks ? all('hooks', '.json').map(removeHook) : []),
     ...all('instructions', '.md').map(removeBlock),
     ...LINKS.map(unlink),
-    ...(hooks && existsSync(HOOK_PATH) ? [{ title: `${tilde(HOOK_PATH)}  delete it`, detail: [], run: () => (rmSync(dirname(HOOK_PATH), { recursive: true }), `removed ${tilde(HOOK_PATH)}`) }] : []),
+    ...(hooks && existsSync(HOOK_PATH) ? [{ title: `${tilde(HOOK_PATH)}  delete it`, detail: [], run() {
+      rmSync(HOOK_PATH)
+      // Its folder too, unless something else is in it.
+      if (readdirSync(dirname(HOOK_PATH)).length === 0) rmdirSync(dirname(HOOK_PATH))
+      return `removed ${tilde(HOOK_PATH)}`
+    }, }] : []),
     ...(server && hooks && existsSync(MANIFEST) ? [{ title: `${tilde(MANIFEST)}  delete the installer's own record`, detail: [], run: () => (rmSync(MANIFEST), `removed ${tilde(MANIFEST)}`) }] : []),
   ].filter(Boolean)
 }

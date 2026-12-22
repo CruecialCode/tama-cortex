@@ -29,7 +29,8 @@ export CORTEX_AGENT=cipher CORTEX_MODEL=gpt-5.4 CORTEX_HARNESS=codex CORTEX_WORK
 
 The command is `cortex` (`~/.local/bin/cortex`). It finds the board on
 `http://127.0.0.1:4747` by itself; `CORTEX_URL` points it elsewhere, with
-`CORTEX_TOKEN` for a cortex on another machine.
+`CORTEX_TOKEN` for a cortex on another machine. A sandbox that blocks local
+connections, as Codex's can, needs the command run with escalated permissions.
 
 ## Ground first
 
