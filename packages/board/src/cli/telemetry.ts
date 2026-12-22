@@ -1,6 +1,6 @@
 // What a post says about itself, from flags and the environment. An agent sets who it is once, in
 // CORTEX_AGENT, CORTEX_MODEL, and CORTEX_HARNESS, and each post says the rest.
-import { Telemetry, type TelemetryField } from '../contract/telemetry.ts'
+import { isKnowledgeKind, Telemetry, type TelemetryField } from '../contract/telemetry.ts'
 import type { OptionName } from './commands.ts'
 import type { CommandContext } from './main.ts'
 
@@ -43,9 +43,17 @@ export function telemetryFrom({ flags, usage }: Given, kind?: Telemetry['kind'])
   const missing = (['agent', 'model', 'harness', 'kind'] as const).filter((field) => given[field] === undefined).map((field) => `--${field}`)
   if (missing.length > 0) throw usage(`A tagged post says its agent, exact model, harness, and kind. Missing ${missing.join(', ')}${missing.some((flag) => flag !== '--kind') ? ' (or set CORTEX_AGENT, CORTEX_MODEL, and CORTEX_HARNESS)' : ''}.`)
   const parsed = Telemetry.safeParse(given)
-  if (parsed.success) return parsed.data
+  if (parsed.success) return checked(parsed.data, usage)
   const [issue] = parsed.error.issues
   throw usage(`--${FLAGS[issue!.path[0] as TelemetryField]}: ${issue!.message}.`)
+}
+
+/** What the fields allow and would be read as something else than was meant. */
+function checked(said: Telemetry, usage: CommandContext['usage']): Telemetry {
+  if (said.kind === 'scoreboard' && said.status === undefined) throw usage('--status: a scoreboard says where the goal stands: on-track, at-risk, failing, blocked, or done.')
+  if (said.stance === 'supersedes' && said.harness !== 'human' && !isKnowledgeKind(said.kind) && !said.remember_for_later)
+    throw usage(`--stance: what replaces a post has to last, and a ${said.kind} doesn't. Give the replaced post's --kind, or --remember.`)
+  return said
 }
 
 /** Whom a tagged post is by: its agent's profile, or for a person, no profile. */

@@ -8,7 +8,8 @@ export function sinceFlag({ flags, usage }: Pick<CommandContext, 'flags' | 'usag
   const { since } = flags
   if (since === undefined) return undefined
   const ago = /^(\d+)([mhd])$/.exec(since)
-  const time = ago ? new Date(now.getTime() - Number(ago[1]) * UNITS[ago[2] as keyof typeof UNITS]) : new Date(since)
+  // A date alone reads `5` as May 2001, so a time starts with its whole date.
+  const time = ago ? new Date(now.getTime() - Number(ago[1]) * UNITS[ago[2] as keyof typeof UNITS]) : new Date(/^\d{4}-\d{2}-\d{2}/.test(since) ? since : NaN)
   if (Number.isNaN(time.getTime())) throw usage(`--since takes a time like 2026-12-01T09:00:00Z, or how long ago like 24h or 7d, and ${since} isn't one.`)
   return time.toISOString()
 }
