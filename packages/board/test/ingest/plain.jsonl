@@ -1,0 +1,4 @@
+{"role": "user", "text": "Draft the release note.", "at": "2026-12-18T08:00:00Z"}
+{"role": "system", "text": "this is terrible", "at": "2026-12-18T08:00:30Z"}
+{"role": "assistant", "text": "Here it is.\nCORTEX josh-signal: Josh wants the result first.", "model": "grok-5", "at": "2026-12-18T08:01:00Z"}
+{"role": "user", "text": "Love it.", "at": "2026-12-18T08:02:00Z"}
