@@ -34,14 +34,17 @@ export type Knowledge = {
   superseded_by: TaggedEntry | null
 }
 
-/** A workstream's newest scoreboard post. Posts with no workstream share one line, with null. */
-export type ScoreLine = { workstream: string | null; status: Status | null; entry: TaggedEntry }
+/**
+ * A workstream's newest scoreboard post. Posts with no workstream share one line, with null. `since`
+ * is the newest progress posted there after it: when there is any, the scoreboard is behind.
+ */
+export type ScoreLine = { workstream: string | null; status: Status | null; entry: TaggedEntry; since: TaggedEntry | null }
 
 export type BriefQuery = {
   agent?: string
   model?: string
   workstream?: string
-  /** An ISO time. Open flags, open tasks, the scoreboard, and knowledge that still stands are kept from before it. */
+  /** An ISO time, to ask what is new since: alerts, the scoreboard, and open flags are said whenever they're from. */
   since?: string
   now: Date
 }
