@@ -44,6 +44,8 @@ export function useBoard() {
       HOME: await tmp('board-home-'),
       XDG_CONFIG_HOME: await tmp('board-'),
     }
+    // Node says once that `node:sqlite` is experimental, as the board opens: here, and not in what a test captures.
+    await fetch(`${url}/me`, { headers: { authorization: `Bearer ${env.BOARD_TOKEN}` } })
   })
   afterAll(() => server.close())
 }
