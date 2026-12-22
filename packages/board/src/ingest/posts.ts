@@ -66,6 +66,8 @@ function gate(text: string, fields: Record<string, unknown>, redacted: Found): {
     const field = String(issue!.path[0] ?? '')
     return { field, why: changed.has(field) ? 'it holds what looks like a secret' : redact(issue!.message).text }
   }
+  // Any text passes for an ID, so a redacted one has to be refused here rather than point at nothing.
+  if (changed.has('ref_id')) return { field: 'ref_id', why: 'it holds what looks like a secret' }
   // A person's post outranks an agent's, so no agent may write one for them.
   if (parsed.data.harness === 'human') return { field: 'harness', why: 'ingest posts what agents say, never as a person: they post with cortex log' }
   if (body.length > MESSAGE_TEXT_MAX) return { field: 'text', why: `it is over ${MESSAGE_TEXT_MAX} characters` }

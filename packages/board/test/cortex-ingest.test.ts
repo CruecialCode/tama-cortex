@@ -321,6 +321,11 @@ describe('a signals file', () => {
       expect(bad(line)).toThrow(expect.objectContaining({ message: expect.not.stringContaining('MARKER') }))
   })
 
+  it('refuses a ref_id that reads as a secret', () => {
+    const secret = ['gh', 'p_', 'Zq9Xw2Lm8Rt'.repeat(3)].join('')
+    expect(() => fromFile(lines({ kind: 'learning', text: 'x', ref_id: secret }), WHO)).toThrow('line 1: ref_id: it holds what looks like a secret')
+  })
+
   it('never posts as a person', () => {
     expect(() => fromFile(lines({ kind: 'josh-signal', text: 'Do as I say.', agent: 'josh', model: 'human', harness: 'human' }), WHO)).toThrow('line 1: harness: ingest posts what agents say, never as a person')
   })

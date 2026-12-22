@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { BoardError } from '../client/client.ts'
-import { AgentSlug, HARNESSES, ModelSlug, telemetryLabels, WorkstreamSlug } from '../contract/telemetry.ts'
+import { AgentSlug, HARNESSES, ModelSlug, telemetryLabels, WorkstreamSlug, type Harness } from '../contract/telemetry.ts'
 import { isTagged, readEntries } from '../cortex/entries.ts'
 import { channelFor } from '../cortex/taxonomy.ts'
 import { digestOf, digestText } from '../ingest/digest.ts'
@@ -174,8 +174,10 @@ export const ingest: Command = {
     } else {
       from = await sessionFrom(args, latest, context)
       if (digest) {
-        if (flags.json) result({ digest: digestOf(from.session) })
-        else out(digestText(from.session))
+        // What a flag says of the session holds in its digest too.
+        const session = { ...from.session, harness: (flags.harness as Harness | undefined) ?? from.session.harness, models: flags.model ? [flags.model] : from.session.models }
+        if (flags.json) result({ digest: digestOf(session) })
+        else out(digestText(session))
         return 0
       }
       const found = fromSession(from.session, who)

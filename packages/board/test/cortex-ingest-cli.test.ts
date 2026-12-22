@@ -189,6 +189,7 @@ describe('secrets', () => {
     const runs = []
     for (const line of bad) runs.push(await cortex(['ingest', '--file', await file('signals.jsonl', [good, line]), '--context', `session:${session}`, '--post']))
     runs.push(await cortex(['ingest', '--file', await file('signals.jsonl', [good, { ...good, stance: 'confirms', ref_id: secret }]), '--context', `session:${session}`, '--post']))
+    runs.push(await cortex(['ingest', '--file', await file('signals.jsonl', [good, { ...good, stance: 'confirms', ref_id: '999999' }]), '--context', `session:${session}`, '--post']))
     const junk = await file('junk.jsonl', [secret])
     for (const args of [[join(dirname(junk), secret)], [junk], [dirname(junk)], ['--file', join(dirname(junk), secret)], [junk, '--agent', secret], [junk, '--model', secret], [junk, '--harness', secret], [junk, '--workstream', secret], [junk, secret], ['--latest', secret]])
       runs.push(await cortex(['ingest', ...args]))
@@ -198,7 +199,8 @@ describe('secrets', () => {
     }
     // The line is named, and nothing at all was posted: not even the good one before it.
     expect(runs[0]!.stderr).toContain("Nothing was posted. line 2: it isn't a JSON object")
-    expect(runs[bad.length]!.stderr).toContain('line 2: ref_id: there is no post #')
+    expect(runs[bad.length]!.stderr).toContain('line 2: ref_id: it holds what looks like a secret')
+    expect(runs[bad.length + 1]!.stderr).toContain('line 2: ref_id: there is no post #999999')
     expect(await onBoard(session)).toEqual([])
   })
 })
@@ -230,6 +232,11 @@ describe('posting', () => {
     expect(await ran([...args, '--post'])).toContain('1 post added, 1 already there')
     expect(await ran([...args, '--post'])).toContain('0 posts added, 2 already there')
     expect((await onBoard(session)).map((message) => [message.re, message.channel])).toEqual([[first.message.id, 'cortex/learnings']])
+    // What it names may itself be a reply: the answer goes in that reply's thread.
+    const reply = (await onBoard(session))[0]!
+    const answer = await file('answer.jsonl', [{ kind: 'learning', text: 'It takes a row lock per batch.', stance: 'supersedes', ref_id: reply.id }])
+    expect(await ran(['ingest', '--file', answer, '--context', `session:${session}`, '--post'])).toContain('1 post added')
+    expect((await onBoard(session)).map((message) => message.re)).toEqual([first.message.id, first.message.id])
   })
 })
 
@@ -252,6 +259,7 @@ describe('--latest', () => {
     expect(await picked(['claude'])).toBe('22222222')
     expect(await picked(['claude'], { CLAUDE_CONFIG_DIR: join(home, '.claude') })).toBe('11111111')
     expect(await picked(['codex'])).toBe('33333333')
+    expect(await ran(['ingest', '--latest', 'claude', '--digest', '--harness', 't3-code'], { HOME: home })).toContain('harness  t3-code')
     const none = await cortex(['ingest', '--latest', 'codex', '--digest'], { HOME: home, CODEX_HOME: join(home, 'nothing') })
     expect([none.code, none.stderr]).toEqual([2, expect.stringContaining("There's no codex session log")])
   })
