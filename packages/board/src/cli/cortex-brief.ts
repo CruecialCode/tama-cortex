@@ -3,6 +3,7 @@ import { readEntries } from '../cortex/entries.ts'
 import { option } from './commands.ts'
 import { sinceFlag } from './cortex-read.ts'
 import type { Command } from './main.ts'
+import { fromEnvironment } from './telemetry.ts'
 
 export const brief: Command = {
   spec: {
@@ -20,15 +21,15 @@ export const brief: Command = {
       { name: 'see what changed while you worked', value: 'brief --agent cipher --since 2h' },
     ],
   },
-  async run(args, { flags, out, usage, client }) {
+  async run(args, { flags, out, result, usage, client }) {
     if (args.length > 0) throw usage('brief takes no arguments: say who you are with --agent, --model, and --workstream.')
     const now = new Date()
     const since = sinceFlag({ flags, usage }, now)
-    const agent = flags.agent ?? (process.env.CORTEX_AGENT || undefined)
-    const model = flags.model ?? (process.env.CORTEX_MODEL || undefined)
-    const workstream = flags.workstream ?? (process.env.CORTEX_WORKSTREAM || undefined)
+    const known = fromEnvironment()
+    const { agent = known.agent, model = known.model, workstream = known.workstream } = flags
     const answer = briefOf(await readEntries(client()), { agent, model, workstream, since, now })
-    out(flags.json ? JSON.stringify(answer) : briefMarkdown(answer))
+    if (flags.json) result(answer)
+    else out(briefMarkdown(answer))
     return 0
   },
 }

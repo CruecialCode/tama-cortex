@@ -49,6 +49,7 @@ const serve: Command = {
       option('dir'),
       option('no-inspect'),
       option('no-open'),
+      option('cortex'),
       option('allow-host', 'also answer requests for this host, from a proxy in front: the board is at its URL there, and whoever reaches the inspector there acts as you'),
       option('tailscale'),
     ],
@@ -77,6 +78,7 @@ const serve: Command = {
     let inspector: { close(): void } | null = null
     try {
       if (!flags.dir) await ignoreLog(root)
+      if (flags.cortex) await (await import('../cortex/seed.ts')).seedCortex(connection(local.url, { token: local.token }).board.as(null))
       out(`serving a local board at ${local.url} as ${local.principal}, its log in ${local.dir}  (Ctrl-C to stop)`)
       out(`reach it with --url ${local.url}, or BOARD_URL=${local.url}`)
       // What to hand the people on it, and the one command that puts Tailscale in front.

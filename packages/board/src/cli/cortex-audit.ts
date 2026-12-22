@@ -15,12 +15,13 @@ export const audit: Command = {
       { name: 'the last week', value: 'audit --since 7d' },
     ],
   },
-  async run(args, { flags, out, usage, client }) {
+  async run(args, { flags, out, result, usage, client }) {
     if (args.length > 0) throw usage('audit takes no arguments: narrow it with --since.')
     const now = new Date()
     const since = sinceFlag({ flags, usage }, now)
     const answer = auditOf(await readEntries(client()), { since, now })
-    out(flags.json ? JSON.stringify(answer) : auditMarkdown(answer))
+    if (flags.json) result(answer)
+    else out(auditMarkdown(answer))
     return 0
   },
 }

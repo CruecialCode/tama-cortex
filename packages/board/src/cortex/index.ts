@@ -2,6 +2,7 @@
 // the board's messages. Nothing here needs Node, so the CLI and a page in a browser share it.
 export * from '../contract/telemetry.ts'
 export * from './taxonomy.ts'
+export { seedCortex } from './seed.ts'
 export { byTime, isTagged, readEntries, toEntry, type CorpusHandle, type Entry, type TaggedEntry } from './entries.ts'
 export type * from './types.ts'
 export { MIN_SAMPLE } from './types.ts'

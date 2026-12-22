@@ -28,7 +28,7 @@ export const search: Command = {
       { name: 'see what made Josh angry', value: 'search --sentiment angry --since 30d' },
     ],
   },
-  async run(args, { flags, out, usage, client }) {
+  async run(args, { flags, out, result, usage, client }) {
     const now = new Date()
     const { agent, model, workstream, remember, limit } = flags
     if (limit !== undefined && !/^[1-9]\d{0,4}$/.test(limit)) throw usage(`--limit takes how many posts to list, and ${limit} isn't a number of them.`)
@@ -45,7 +45,7 @@ export const search: Command = {
       ...(limit !== undefined ? { limit: Number(limit) } : {}),
     }
     const hits = searchIn(await readEntries(client(), query.since !== undefined ? { since: query.since } : {}), query)
-    if (flags.json) out(JSON.stringify({ hits }))
+    if (flags.json) result({ hits })
     else if (hits.length === 0) out('nothing matches')
     else out(hits.map(({ entry, excerpt }) => `#${entry.id}  ${entry.telemetry?.kind ?? 'untagged'}  ${entry.channel}  ${source(entry, now)}\n      ${excerpt}`).join('\n'))
     return 0

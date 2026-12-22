@@ -30,6 +30,8 @@ import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHoo
 import { commands, filters as filterOptions, globalOptions, options, type CliCommand } from './commands.ts'
 import { commandHelp, commandPath, rootHelp } from './help.ts'
 import { closest, closestChannel, commandLine, exitCode, failureDocument, formatFailure, type Failure, type Recovery, type Warning } from './failure.ts'
+import { telemetryLabels } from '../contract/telemetry.ts'
+import { isTagged, profileOf, telemetryFrom } from './telemetry.ts'
 
 /** A failure this run says in its own words: what a command throws to stop with it. */
 export class Failed extends Error {
@@ -191,6 +193,12 @@ export type CommandContext = {
   connection: typeof connection
   client: () => Board
   openBrowser: (url: string) => void
+  /** `--json`'s result: one document. */
+  result: (value: object) => void
+  /** A message's text, as `post` takes it: the argument, stdin for `-`, or `--file`. */
+  content: typeof content
+  /** Uploads each `--attach` file. */
+  attachments: typeof attachments
 }
 
 /**
@@ -275,7 +283,7 @@ function help(words: readonly string[] = []): string {
 const named = () => (app.name === 'board' ? 'vb' : app.name)
 
 /** The commands that take their text as an argument, where text that starts with `-` goes after `--`. */
-const TEXT = new Set(['post', 'reply', 'edit', 'schedule'])
+const TEXT = new Set(['post', 'reply', 'edit', 'schedule', 'log'])
 
 /**
  * The word a bare `--mentions` came before, when it isn't the command: `--mentions ada` means
@@ -968,6 +976,12 @@ function doing(): string {
       return `wait on ${a ?? 'the board'}`
     case 'whoami':
       return 'reach the board'
+    case 'brief':
+    case 'audit':
+    case 'search':
+      return 'read the cortex'
+    case 'log':
+      return 'post to the cortex'
     case 'conformance':
       return 'check the board'
     default:
@@ -1476,6 +1490,15 @@ function client(): Board {
   return profile === undefined ? io.board : io.board.as(profile)
 }
 
+/** The handle a post goes through and the labels it carries: with telemetry, its agent's profile, and what it says about itself. */
+function tagged(board: Board): { board: Board; labels: { labels?: Record<string, string> } } {
+  const own = labelPairs(flags.label)
+  const given = { flags, usage: (message: string) => usage(message) }
+  const telemetry = isTagged(given) ? telemetryFrom(given) : null
+  const labels = { ...own, ...(telemetry ? telemetryLabels(telemetry) : {}) }
+  return { board: telemetry ? board.as(profileOf(telemetry, given)) : board, labels: Object.keys(labels).length > 0 ? { labels } : {} }
+}
+
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = []
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
@@ -1880,13 +1903,13 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       const re = isMessageRef(target) ? messageId(target) : undefined
       if (re === undefined && flags.after !== undefined)
         throw usage("Can't use --after on a new thread. It's for replies: the thread's newest message.")
-      const board = client()
+      const { board, labels } = tagged(client())
       const said = await content(body, { optional: !!flags.attach?.length })
       const files = await attachments(board)
       const options = {
         text: said,
         ...(files.length ? { attachments: files } : {}),
-        ...(flags.label?.length ? { labels: labelPairs(flags.label) } : {}),
+        ...labels,
         ...(flags['idempotency-key'] ? { id: flags['idempotency-key'] } : {}),
         ...(flags['no-sync'] ? { noSync: true } : {}),
       }
@@ -1900,13 +1923,13 @@ async function run(command: string | undefined, args: string[]): Promise<number>
     case 'reply': {
       const id = messageId(args[0])
       oneText('reply', args[0]!, args.slice(2))
-      const board = client()
+      const { board, labels } = tagged(client())
       const said = await content(args[1], { optional: !!flags.attach?.length })
       const files = await attachments(board)
       const message = await board.reply(id, {
         text: said,
         ...(files.length ? { attachments: files } : {}),
-        ...(flags.label?.length ? { labels: labelPairs(flags.label) } : {}),
+        ...labels,
         ...(flags['idempotency-key'] ? { id: flags['idempotency-key'] } : {}),
         ...(flags['no-sync'] ? { noSync: true } : {}),
         ...(flags.after !== undefined ? { after: messageId(flags.after) } : {}),
@@ -3499,6 +3522,9 @@ const context = (): CommandContext => ({
   connection,
   client,
   openBrowser,
+  result,
+  content,
+  attachments,
 })
 
 /**
@@ -3582,7 +3608,7 @@ async function runOnce(argv: string[], options: App): Promise<number> {
 }
 
 /** The commands that change the board, whatever their arguments. */
-const WRITES = new Set(['post', 'reply', 'edit', 'delete', 'label', 'react', 'schedule', 'sync'])
+const WRITES = new Set(['post', 'reply', 'log', 'ingest', 'edit', 'delete', 'label', 'react', 'schedule', 'sync'])
 
 /** What a run its caller's signal stopped says: a write it was making may have landed. */
 function stopped(reason: unknown): Failed {

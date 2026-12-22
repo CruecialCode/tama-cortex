@@ -217,6 +217,13 @@ const claimNow: CliOption = { name: 'claim', type: 'boolean', description: 'clai
 /** What `--after` means on a reply: a precondition, where on a read it's a position. */
 const AFTER = "a reply only while this is the thread's newest message"
 
+/** What a post says about itself on a Tama Cortex: with any of these, its agent, model, harness, and kind are all needed. */
+export const telemetry: readonly CliOption[] = (['agent', 'model', 'harness', 'kind', 'sentiment', 'workstream', 'target-model', 'target-agent', 'ref-id', 'remember', 'context', 'status', 'resolution', 'stance'] as const).map((name) =>
+  name === 'kind'
+    ? option('kind', 'what kind of post it is: update, handoff, decision, critique, complaint, drift-flag, josh-signal, model-struggle, model-win, learning, intellect-note, experiment, question, reflection, open-thought, or scoreboard')
+    : option(name),
+)
+
 /** What one of the CLI's help pages lists together, in this order. */
 export const groups = ['you', 'the board', 'messages', 'agents', 'live'] as const
 
@@ -534,7 +541,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     brief: '[--label k=v]... [--attach file]...',
     description: 'a new thread in a channel, or with an ID, a reply in its thread',
     arguments: [{ name: 'channel|id', required: true, description: 'a channel, or a message ID to reply in its thread' }, text()],
-    options: [option('label', 'label it', 'k=v'), option('file', 'the text, from a file: - reads stdin'), option('schema'), option('attach'), option('no-sync'), option('idempotency-key'), option('after', AFTER)],
+    options: [option('label', 'label it', 'k=v'), option('file', 'the text, from a file: - reads stdin'), option('schema'), option('attach'), option('no-sync'), option('idempotency-key'), option('after', AFTER), ...telemetry],
     examples: [
       { name: 'start a thread', value: 'post dev "deploys are green again"' },
       { name: 'start a labeled thread', value: 'post dev "checkout times out" --label kind=bug' },
@@ -546,7 +553,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     name: 'reply',
     description: 'a reply in a thread',
     arguments: [id('the ID of a message in the thread'), text()],
-    options: [option('label', 'label it', 'k=v'), option('file', 'the text, from a file: - reads stdin'), option('schema'), option('attach'), option('idempotency-key'), option('no-sync'), option('after', AFTER)],
+    options: [option('label', 'label it', 'k=v'), option('file', 'the text, from a file: - reads stdin'), option('schema'), option('attach'), option('idempotency-key'), option('no-sync'), option('after', AFTER), ...telemetry],
     examples: [
       { name: 'reply in a thread', value: 'reply 812 "on it"' },
       { name: 'reply with a label', value: 'reply 812 "fixed in a1b2c3" --label step=fix' },
