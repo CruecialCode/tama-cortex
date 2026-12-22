@@ -77,7 +77,7 @@ describe('a Claude Code log', () => {
         user('Look at this:\n```\n~/Documents/vault/10-19 Home/11.02 Health.md\n```\nPerfect.'),
         assistant(text('CORTEX learning: PRIVATE-ONE')),
         user('Now the importer.'),
-        assistant({ type: 'tool_use', id: 'a', name: 'Read', input: { file_path: '/Users/someone/vault/10-19 Home/note.md' } }),
+        assistant({ type: 'tool_use', id: 'a', name: 'Read', input: { file_path: '~/vault/10-19 Home/note.md' } }),
         assistant(text('PRIVATE-TWO\nCORTEX learning: PRIVATE-TWO')),
         user('Next.'),
         // Writing about the vault's rules in a file says nothing of where a tool went.
@@ -92,7 +92,7 @@ describe('a Claude Code log', () => {
   })
 
   it('takes nothing at all from a session that ran in the vault', async () => {
-    const session = (await readSession(await log([{ type: 'user', sessionId: 's1', entrypoint: 'cli', cwd: '/home/someone/vault/10-19 Home', message: { content: 'Perfect.' } }])))!
+    const session = (await readSession(await log([{ type: 'user', sessionId: 's1', entrypoint: 'cli', cwd: '~/vault/10-19 Home', message: { content: 'Perfect.' } }])))!
     expect([session.josh, session.signals, session.left.vault]).toEqual([[], [], 1])
   })
 })
