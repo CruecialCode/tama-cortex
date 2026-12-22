@@ -2,6 +2,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 import { Hash } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useCortex } from './cortex.ts'
 import { navigate, type Page } from './nav.tsx'
 import { find, places } from './places.ts'
 
@@ -38,7 +39,7 @@ export function Jump({ channels, pages = [], open, onOpenChange }: { channels: r
 /** The field, and under it the places that answer what's typed. */
 function Field({ channels, pages, onOpenChange }: { channels: readonly string[]; pages: readonly Page[]; onOpenChange: (open: boolean) => void }) {
   const [typed, setTyped] = useState('')
-  const all = places(channels, pages)
+  const all = places(channels, pages, useCortex() !== null)
   const found = find(all, typed)
   return (
     <Dialog open onOpenChange={onOpenChange}>

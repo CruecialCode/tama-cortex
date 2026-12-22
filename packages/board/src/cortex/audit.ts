@@ -10,6 +10,11 @@ import { MIN_SAMPLE, type AgentRow, type Audit, type AuditQuery, type Flag, type
 
 const noSentiment = (): Record<Sentiment, number> => Object.fromEntries(SENTIMENTS.map((sentiment) => [sentiment, 0])) as Record<Sentiment, number>
 const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)]
+/** The calendar day of a time, where this runs. */
+const dayOf = (iso: string): string => {
+  const at = new Date(iso)
+  return [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, '0')).join('-')
+}
 /** Each model once, as its newest post spelled it. */
 const spelled = (posts: readonly TaggedEntry[]): string[] => [...new Map(posts.map((post) => [modelKey(post.telemetry.model), post.telemetry.model])).values()]
 
@@ -68,7 +73,7 @@ export function audit(entries: readonly Entry[], { since, now }: AuditQuery): Au
 
   const felt = tagged.filter((post) => post.telemetry.josh_sentiment !== undefined)
   const count = (some: readonly TaggedEntry[]) => some.reduce((counts, post) => ((counts[post.telemetry.josh_sentiment!] += 1), counts), noSentiment())
-  const days = [...Map.groupBy(felt, (post) => post.created_at.slice(0, 10))].map(([day, some]): SentimentDay => ({ day, counts: count(some) }))
+  const days = [...Map.groupBy(felt, (post) => dayOf(post.created_at))].map(([day, some]): SentimentDay => ({ day, counts: count(some) }))
   const sentiment = {
     counts: count(felt),
     days,

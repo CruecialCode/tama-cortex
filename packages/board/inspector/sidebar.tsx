@@ -1,8 +1,11 @@
 import { Activity, Check, ChevronDown, ChevronRight, ChevronsUpDown, Inbox, ListTodo, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Me } from '@vercel/board'
+import { CHANNELS } from '@vercel/board/cortex'
 import * as board from './board.ts'
 import { toast } from './chrome.ts'
+import { CortexNav } from './cortex-nav.tsx'
+import { CORTEX_NAME, threadsBy, useCortex } from './cortex.ts'
 import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
@@ -29,28 +32,38 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
   // Where this browser keeps what you folded on this board.
   const here = state.discovery?.url ?? location.host
   const folded = useFolded(here)
+  // On a cortex, its own channels and workstreams have groups of their own (`cortex-nav.tsx`), and the
+  // tree below holds what's left.
+  const cortex = useCortex()
+  const model = useLocation().params.get('model')
+  const onCortex = cortex !== null
   // The channels as the tree their paths make (`nest.ts`). The channels under no path lead it, under `channels`, which is there before any is: it's where one is made.
   const groups = useMemo(() => {
-    const tree = nest(Object.keys(state.channels))
+    const own = new Set(CHANNELS.map((channel) => channel.path))
+    const tree = nest(Object.keys(state.channels).filter((path) => !onCortex || !(own.has(path) || path.startsWith('work/'))))
     return tree[0]?.path === '' ? tree : [{ path: '', label: '', channels: [], groups: [] }, ...tree]
-  }, [state.channels])
+  }, [state.channels, onCortex])
   const active = current.view === 'channel' ? current.channel : null
   // How many of the items that reached you in a channel are unread, and nothing else: a number beside a channel is what waits there, never how much it holds.
   const waits = (path: string) => unread.channels.get(path) ?? 0
   // Each channel's threads, of what the page holds: the latest across the board, and what's been opened.
   const threads = useMemo(() => threadsHeld(state, THREADS), [state.messages, state.ops])
+  // A cortex filtered to a model lists the threads it wrote in.
+  const written = useMemo(() => (cortex && model ? threadsBy(cortex.entries, model) : null), [cortex?.entries, model])
   const names = namesOf(state)
   const open = useLocation().thread
   /** What a thread is called in a list: its first line, as it reads, or the file it brought. */
   const called = (text: string, files: readonly { name: string }[] | undefined) => unmarked(firstLine(withNames(text, names))) || files?.[0]?.name || 'Untitled'
   const tasks = openTasks(state)
-  const where = boardWords(state.discovery)
+  const words = boardWords(state.discovery)
+  const where = onCortex ? { name: CORTEX_NAME, at: words.name } : words
   const [adding, setAdding] = useState(false)
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(`Copied ${text}`))
-  const row = (path: string) => {
+  /** A channel's row: by the last part of its path, or by `label`, with its latest threads unless it's a fixed log. */
+  const row = (path: string, label?: string, listed = true) => {
     const news = waits(path)
     const mirror = mirrorOf(state, path)
-    const under = threads.get(path) ?? []
+    const under = listed ? (threads.get(path) ?? []).filter((root) => !written || written.has(root.id)) : []
     const shut = folded.includes(threadsOf(path))
     return (
       <div key={path}>
@@ -66,7 +79,7 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
           <div className={`item channel${news > 0 ? ' unread' : ''}`} data-current={(path === active && (open === null || shut || !under.some((root) => root.id === open))) || undefined}>
             <Link to={`/c/${path}`} className="link" current={path === active && open === null} title={path}>
               <span className="hash">#</span>
-              <span className="name">{path.slice(path.lastIndexOf('/') + 1)}</span>
+              <span className="name">{label ?? path.slice(path.lastIndexOf('/') + 1)}</span>
               {mirror?.state === 'active' && (
                 <span className="mirrored" title={`Mirrored in ${slackOf(mirror)}`}>
                   <SlackMark size={11} />
@@ -148,7 +161,7 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
         </h2>
         {/* A channel is listed where it was made: the groups you folded over it open for it. */}
         {one.path === '' && adding && <NewChannel onDone={() => setAdding(false)} onMade={(path) => fold(here, groupsOver(groupOf(path)), false)} />}
-        {!shut && one.channels.map(row)}
+        {!shut && one.channels.map((path) => row(path))}
         {!shut && one.groups.map(group)}
       </section>
     )
@@ -194,6 +207,7 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
           <span className="name">Tasks</span>
           {tasks !== null && tasks > 0 && <span className="count">{tasks}</span>}
         </Link>
+        {cortex && <CortexNav state={state} current={current} here={here} folded={folded} model={model} row={row} waits={waits} />}
         {groups.map(group)}
       </div>
       <div className="sidebar-foot">

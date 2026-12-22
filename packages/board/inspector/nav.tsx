@@ -29,8 +29,31 @@ function unpointed(to: string): string {
   return `${to.slice(0, at)}${query ? `?${query}` : ''}`
 }
 
+/** Whether the model the board is filtered to goes with you as you move about: a cortex's page says so. */
+let carrying = false
+
+export function carryModel(on: boolean) {
+  carrying = on
+}
+
+/** `to` with the model the board is filtered to, so it stays filtered until you say otherwise (`setModel`). */
+function carried(to: string): string {
+  const model = carrying ? new URLSearchParams(location.search).get('model') : null
+  if (!model) return to
+  const [path, query] = to.split('?', 2)
+  const params = new URLSearchParams(query)
+  if (!params.has('model')) params.set('model', model)
+  return `${path}?${params}`
+}
+
+/** Filters the whole board to one model, by its `modelKey`, or to every model again with null. */
+export function setModel(model: string | null) {
+  history.pushState(null, '', address(unpointed(here({ params: { model } }))))
+  dispatchEvent(new PopStateEvent('popstate'))
+}
+
 export function navigate(to: string, replace = false) {
-  to = unpointed(to)
+  to = carried(unpointed(to))
   if (to === current() + location.search) return
   history[replace ? 'replaceState' : 'pushState'](null, '', address(to))
   dispatchEvent(new PopStateEvent('popstate'))
@@ -43,7 +66,15 @@ let pointings = 0
  * and marks. Pointing at the message the URL already points at marks it again.
  */
 export function pointAt(thread: string, channel: string, message: string) {
-  const to = `/c/${channel}?thread=${thread}&message=${message}`
+  point(carried(`/c/${channel}?thread=${thread}&message=${message}`))
+}
+
+/** Opens a thread at one of its messages beside the view you're on. */
+export function pointHere(thread: string, message: string) {
+  point(here({ thread, params: { message } }))
+}
+
+function point(to: string) {
   const state = { pointed: ++pointings }
   if (to === current() + location.search) history.replaceState(state, '', address(to))
   else history.pushState(state, '', address(to))
@@ -115,7 +146,7 @@ export function Link(props: { to: string; className?: string; current?: boolean;
     event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
   return (
     <a
-      href={address(props.to)}
+      href={address(carried(props.to))}
       className={props.className}
       title={props.title}
       aria-current={props.current ? 'page' : undefined}
@@ -206,6 +237,10 @@ export type Section = (typeof SECTIONS)[number]
  */
 export type Page = { path: string; name: string; icon?: ReactNode; show: (props: { lead: ReactNode }) => ReactNode }
 
+/** A Tama Cortex's own views, by their paths' names. The page shows them on a cortex alone. */
+export const CORTEX_VIEWS = { scoreboard: 'Scoreboard & Alerts', signals: 'Josh Signals & Drift', models: 'Model Intellects & Struggle Map', search: 'Search' } as const
+export type CortexView = keyof typeof CORTEX_VIEWS
+
 /** The inbox's path: `/`, or `/inbox` when a page of your own is at `/`. */
 export const inboxAt = (pages: readonly Page[]) => (pages.some((page) => page.path === '/') ? '/inbox' : '/')
 
@@ -215,6 +250,7 @@ export type Route =
   | { view: 'inbox' }
   | { view: 'activity' }
   | { view: 'tasks' }
+  | { view: 'cortex'; name: CortexView }
   | { view: 'channel'; channel: string }
   | { view: 'settings'; section: Section; open: string | null }
   | { view: 'missing' }
@@ -231,6 +267,7 @@ export function route(path: string, pages: readonly Page[] = []): Route {
   if (decoded === inboxAt(pages)) return { view: 'inbox' }
   if (decoded === '/activity') return { view: 'activity' }
   if (decoded === '/tasks') return { view: 'tasks' }
+  if (Object.hasOwn(CORTEX_VIEWS, decoded.slice(1))) return { view: 'cortex', name: decoded.slice(1) as CortexView }
   if (decoded.startsWith('/c/') && decoded.length > 3) return { view: 'channel', channel: decoded.slice(3) }
   const [, settings, section, ...rest] = decoded.split('/')
   if (settings === 'settings' && (SECTIONS as readonly string[]).includes(section ?? 'access'))

@@ -68,6 +68,10 @@ inbox's place there, and the inbox is then at `/inbox`.
   it. Each of those is a file of its own (`sidebar.tsx`, `inbox.tsx`, `channel.tsx`, `thread.tsx`,
   and the rest) that renders from that state, so a page that arranges them another way changes
   `App.tsx` alone. `style.css` is all of its CSS.
+- `cortex.ts` and the `cortex-*.tsx` files are what the page shows on a
+  [Tama Cortex](../docs/03-guides/09-tama-cortex.md) alone, a board with a `cortex/scoreboard`
+  channel. `cortex.ts` keeps every message on it, and asks `@vercel/board/cortex` what the CLI
+  asks, so the two can't disagree. On any other board none of it shows.
 - `emoji.ts`, `mentions.ts`, and `logos.ts` are the page's own: the reactions it offers, how it
   reads mentions in a text, and the marks of the platforms a message came from.
 

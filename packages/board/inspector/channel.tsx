@@ -65,6 +65,7 @@ export function Channel(props: { channel: string; state: State; options: RowOpti
       <Composer
         scope={`channel:${channel}`}
         role="main"
+        {...(channel.startsWith('work/') ? { cortex: { workstream: channel.slice(5) } } : {})}
         placeholder={`Message #${channel}…`}
         known={props.known}
         people={mentionables(state)}

@@ -2,6 +2,7 @@ import { AtSign, Bell, BellRing, CircleDot, Ellipsis, MessageSquare, Plus } from
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { InboxItemView } from '@vercel/board'
 import * as board from './board.ts'
+import { threadsBy, useCortex } from './cortex.ts'
 import { Avatar } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
 import { followKey, inboxRows, itemId, itemKind, itemNamed, itemNews, itemShows, itemUnread, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
@@ -64,7 +65,12 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
   if (item && (shown.current === null || itemId(shown.current) !== itemId(item))) shown.current = item
   if (!item) shown.current = null
   // Opened from the unread ones, it's read, and stays among them while it's open.
-  const rows = inboxRows(state, list, now, shown.current !== null && itemUnread(shown.current) ? shown.current : null)
+  const listedRows = inboxRows(state, list, now, shown.current !== null && itemUnread(shown.current) ? shown.current : null)
+  // On a cortex filtered to a model, the items in threads it wrote in.
+  const cortex = useCortex()
+  const model = where.params.get('model')
+  const written = useMemo(() => (cortex && model ? threadsBy(cortex.entries, model) : null), [cortex?.entries, model])
+  const rows = written ? listedRows.filter((row) => written.has(row.thread)) : listedRows
 
   // What's open beside the list is read: as it's opened, and as more arrives in it while it's
   // looked at. In a tab nobody is looking at, once they come back to it. Not one its reader just
@@ -88,7 +94,7 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
   const listed = older.all !== undefined
   useEffect(() => {
     if (!listed || refused !== null || item || asked === END) return
-    const first = narrow() ? null : (nextUnread(board.getState(), null, Date.now()) ?? inboxRows(board.getState(), list, Date.now())[0] ?? null)
+    const first = narrow() ? null : written ? (rows[0] ?? null) : (nextUnread(board.getState(), null, Date.now()) ?? inboxRows(board.getState(), list, Date.now())[0] ?? null)
     if (first) navigate(at(first), true)
     else if (asked !== null) navigate(here({ params: { item: null } }), true)
   }, [listed, refused, asked, item === undefined, rows.length > 0])

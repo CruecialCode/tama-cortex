@@ -852,3 +852,213 @@ button.structured-section-head:hover { background: var(--shade); color: var(--br
   color: var(--muted);
 }
 .structured-notes-toggle:hover { color: var(--bright); }
+
+/* --- Tama Cortex: shown on a cortex alone --- */
+
+/* A post's badges: its agent reads as its author, the rest as facts about it. */
+.tag { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.tag.agent { color: var(--bright); font-size: 13px; font-weight: 600; }
+.tag.model { color: var(--dim); }
+.tag.harness { color: var(--faint); }
+.tag.kind { padding: 0 6px; border: 1px solid var(--hairline); color: var(--dim); }
+.tag.kind[data-kind='drift-flag'] { border-color: var(--red); background: var(--red); color: var(--bg); font-weight: 600; }
+.tag.kind[data-kind='critique'] { border: 1px dashed var(--bright); color: var(--bright); }
+.tag.kind[data-kind='complaint'] { border: 1px dashed var(--muted); color: var(--bright); }
+.tag.kind[data-kind='josh-signal'] { border: 3px double var(--bright); line-height: 14px; color: var(--bright); font-weight: 600; }
+.tag.kind[data-kind='model-struggle'] { border: 1px dotted var(--bright); color: var(--bright); }
+.tag.sentiment i { width: 7px; height: 7px; border-radius: 50%; background: var(--sentiment); }
+.tag.sentiment[data-sentiment='angry'], .tag.sentiment[data-sentiment='frustrated'] { color: var(--bright); }
+.untagged { color: var(--faint); font-size: 11px; }
+/* The four kinds to see from across the room, each with an edge of its own stroke: solid, dashed, double, dotted. */
+.message[data-kind='drift-flag'], .post-row[data-kind='drift-flag'] { box-shadow: inset 3px 0 0 var(--red); }
+.message[data-kind='critique']::before, .post-row[data-kind='critique']::before,
+.message[data-kind='josh-signal']::before, .post-row[data-kind='josh-signal']::before,
+.message[data-kind='model-struggle']::before, .post-row[data-kind='model-struggle']::before { content: ''; position: absolute; top: 2px; bottom: 2px; left: 0; }
+.message[data-kind='critique']::before, .post-row[data-kind='critique']::before { border-left: 2px dashed var(--bright); }
+.message[data-kind='josh-signal']::before, .post-row[data-kind='josh-signal']::before { border-left: 4px double var(--bright); }
+.message[data-kind='model-struggle']::before, .post-row[data-kind='model-struggle']::before { border-left: 2px dotted var(--bright); }
+/* What a later post replaced stays readable, and quiet. */
+.message.superseded .text, .post-row[data-superseded] .post-text { color: var(--faint); }
+
+/* What a post says beside its text: whether it stands, whom it's about, its evidence. */
+.post-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 18px; }
+.post-facts .evidence { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+.post-facts code { color: var(--dim); }
+.state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.state b { color: var(--bright); font-weight: 600; }
+.flag-state.open > b { padding: 0 6px; border: 1px solid var(--bright); }
+.flag-acts { display: inline-flex; gap: 4px; }
+.flag-acts .act { height: 20px; font-size: 11px; }
+.ref { display: inline-flex; min-width: 0; color: var(--accent); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.ref:hover { text-decoration-color: currentColor; }
+.ref.gone { color: var(--faint); text-decoration: none; }
+.ref + .ref { margin-left: 0; }
+.status { font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--bright); }
+.status.failing, .status.blocked { color: var(--red); }
+.status.done, .status.unknown { color: var(--faint); }
+.status::before { margin-right: 5px; }
+.status.on-track::before { content: '\25cf'; }
+.status.at-risk::before { content: '\25b2'; }
+.status.failing::before { content: '\2715'; }
+.status.blocked::before { content: '\25a0'; }
+.status.done::before { content: '\2713'; }
+
+/* --- the cortex's part of the sidebar --- */
+.cortex-board { margin-top: 12px; }
+/* A cortex has two dozen places to go: closer rows, so more of them show at once. */
+.cortex-nav .item { padding-top: 3px; padding-bottom: 3px; }
+.cortex-board > .threads { margin-bottom: 0; }
+.sidebar .badge.urgent { background: var(--red); color: var(--bg); }
+.sidebar .quiet-channel .item.channel:not([data-current]) { color: var(--faint); }
+.sidebar .model-pick { width: 100%; text-align: left; font-size: 12px; }
+.sidebar .model-pick[aria-pressed='true'] { background: var(--bright); color: var(--bg); }
+.sidebar .model-pick[aria-pressed='true'] .count { color: var(--bg); }
+.nav-none { margin: 0; padding: 3px 8px; color: var(--faint); font-size: 12px; }
+.model-bar { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 20px; border-bottom: 1px solid var(--hairline); background: var(--shade); font-size: 12px; }
+.model-bar b { color: var(--bright); }
+
+/* --- the composer, on a cortex: what the post says of itself, over the words --- */
+.composer-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px 0; font-size: 11px; cursor: default; }
+.composer-said label, .search-picks label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--faint); font-size: 11px; white-space: nowrap; }
+.composer-said select, .composer-said input, .search-picks select { min-width: 0; height: 24px; padding: 0 4px; border: 0; border-radius: 0; background: var(--shade); color: var(--bright); font: inherit; font-size: 12px; }
+.composer-box:focus-within .composer-said :is(select, input) { background: var(--bg); }
+.composer-said input { width: 13ch; }
+/* In the thread pane and on a phone each field says what it is by its value, and they share a line. */
+.pane .composer-said { gap: 4px; padding: 8px 8px 0; }
+.pane .composer-said > .faint, .pane .composer-said label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pane .composer-said label { flex: 1 1 96px; }
+.pane .composer-said :is(select, input) { width: 100%; }
+@media (max-width: 700px) {
+  .composer-said { gap: 4px; padding: 8px 8px 0; }
+  .composer-said > .faint, .composer-said label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .composer-said label { flex: 1 1 96px; }
+  .composer-said :is(select, input) { width: 100%; }
+}
+/* The words get one line until they need more: what's above them is read, not the box. */
+.composer-box .composer-said ~ textarea { min-height: 36px; }
+.say-note { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 10px 20px 16px; color: var(--faint); font-size: 12px; }
+.say-note .clear { color: var(--accent); text-decoration: underline; }
+
+/* --- the cortex's views: type, columns, and hairlines --- */
+.cortex-page { padding-top: 0; }
+.block-of { padding-bottom: 8px; }
+.block-of > h3 { display: flex; gap: 10px; margin: 0; padding: 16px 20px 6px; border-bottom: 1px solid var(--hairline); }
+.none { margin: 0; padding: 10px 20px; color: var(--faint); font-size: 12px; }
+.post-row { position: relative; padding: 8px 20px; border-bottom: 1px solid var(--hairline); }
+.post-row:hover { background: var(--shade); }
+.post-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
+.post-head .channel { font-size: 11px; }
+.post-row > .ref, .goal-text > .ref { display: flex; margin-top: 2px; color: var(--dim); text-decoration: none; }
+.post-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; }
+
+.goal { display: grid; grid-template-columns: 90px 120px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--hairline); }
+.goal:hover { background: var(--shade); }
+.goal > .status { line-height: 20px; }
+.goal-name { overflow-wrap: anywhere; color: var(--bright); font-weight: 600; }
+.goal-text { display: grid; gap: 4px; min-width: 0; }
+.goal-text > .ref { margin-top: 0; color: var(--bright); }
+.goal-text .post-head > .ref { font-size: 11px; }
+.goal-since { padding-left: 10px; border-left: 1px solid var(--hairline); font-size: 12px; overflow-wrap: anywhere; }
+.goal-since .ref { display: inline; }
+.goal-since .ref + .ref { color: var(--dim); text-decoration: none; }
+.goal-age { line-height: 20px; }
+
+.alert { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--hairline); }
+.alert:hover { background: var(--shade); }
+.alert-level { justify-self: start; align-self: start; padding: 0 6px; border: 1px solid var(--muted); color: var(--bright); font-size: 11px; line-height: 16px; margin-top: 2px; }
+.alert.level-act .alert-level { border-color: var(--red); background: var(--red); color: var(--bg); font-weight: 600; }
+.alert b { color: var(--bright); font-weight: 600; }
+.alert p { margin: 2px 0 4px; }
+.alert-posts { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; }
+
+/* The model table is the one thing that scrolls sideways: its row headings and its head stay put. */
+.cortex-models { overflow: hidden; display: flex; flex-direction: column; padding-bottom: 0; }
+.matrix { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.matrix table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; min-width: 100%; }
+.matrix th, .matrix td { padding: 10px 14px; border-right: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; }
+.matrix td, .matrix thead th:not(:first-child) { width: 236px; min-width: 236px; max-width: 320px; }
+.matrix tr > :first-child { position: sticky; left: 0; z-index: 1; width: 150px; min-width: 150px; padding-left: 20px; background: var(--bg); color: var(--muted); font-size: 11px; font-weight: 500; }
+.matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.matrix thead th:first-child { z-index: 3; }
+.matrix thead button { display: block; color: var(--bright); font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.matrix thead button:hover { text-decoration: underline; }
+.matrix .thin { display: block; color: var(--faint); font-size: 11px; font-weight: 400; }
+.matrix td > .faint { display: block; font-size: 11px; }
+.matrix .figure { display: block; color: var(--bright); font-size: 20px; font-weight: 500; line-height: 1.3; }
+.claims { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.claims li { min-width: 0; }
+.claims li > .ref:first-child { font-size: 11px; margin-right: 6px; }
+.claims li > .ref + .ref { display: inline; color: var(--dim); text-decoration: none; }
+.claim { overflow-wrap: anywhere; }
+.more-claims { margin-top: 8px; }
+.more-claims summary { color: var(--faint); font-size: 11px; cursor: default; }
+.more-claims ul { margin-top: 8px; }
+.claims .state { display: flex; font-size: 11px; color: var(--muted); }
+.claim-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--bright); }
+.claim-count .ref { font-size: 11px; }
+.matrix > .hint { position: sticky; left: 0; margin: 0; padding: 8px 20px; width: max-content; }
+
+.indicator { display: grid; grid-template-columns: minmax(150px, 260px) minmax(150px, 240px) 110px minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 7px 20px; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.indicator:hover { background: var(--shade); }
+.indicator-name { color: var(--bright); }
+.pair { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); }
+.pair b { color: var(--bright); font-weight: 600; font-variant-numeric: tabular-nums; }
+.reading { justify-self: start; color: var(--muted); font-size: 11px; }
+.indicator.level-watch .reading { padding: 0 6px; border: 1px solid var(--muted); color: var(--bright); }
+.indicator.level-act .reading { padding: 0 6px; border: 1px solid var(--red); background: var(--red); color: var(--bg); font-weight: 600; }
+.indicator.level-not-enough-data .reading { color: var(--faint); }
+.why { color: var(--muted); }
+
+/* Sentiment's two poles, a lighter and a stronger step each: validated against the page in both modes. */
+:root, .cortex-page { --delighted: #1c5cab; --positive: #5598e7; --neutral: #b8b8b8; --frustrated: #e66767; --angry: #a82a2a; }
+[data-sentiment='delighted'] { --sentiment: var(--delighted); }
+[data-sentiment='positive'] { --sentiment: var(--positive); }
+[data-sentiment='neutral'] { --sentiment: var(--neutral); }
+[data-sentiment='frustrated'] { --sentiment: var(--frustrated); }
+[data-sentiment='angry'] { --sentiment: var(--angry); }
+@media (prefers-color-scheme: dark) {
+  :root, .cortex-page { --delighted: #86b6ef; --positive: #256abf; --neutral: #545454; --frustrated: #b03434; --angry: #f29a9a; }
+}
+.chart { margin: 0; padding: 10px 20px 4px; max-width: 900px; }
+.chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); font-size: 11px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 8px; height: 8px; background: var(--sentiment); }
+.readout { margin: 8px 0 0; min-height: 18px; color: var(--bright); font-size: 12px; font-variant-numeric: tabular-nums; }
+.days { display: flex; gap: 2px; }
+.day { flex: 1 1 0; min-width: 0; max-width: 56px; display: flex; flex-direction: column; align-items: center; }
+.day[aria-pressed='true'] { background: var(--shade); }
+.day .up, .day .down { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.day .up { justify-content: flex-end; border-bottom: 1px solid var(--muted); }
+.day i { display: block; flex-shrink: 0; width: 100%; max-width: 22px; background: var(--sentiment); }
+.day .up i + i { border-bottom: 2px solid var(--bg); }
+.day .down i + i { border-top: 2px solid var(--bg); }
+/* The two halves of neutral meet on the line, as one part. */
+.day b { color: var(--muted); font-size: 10px; font-weight: 400; line-height: 14px; font-variant-numeric: tabular-nums; }
+.date { height: 16px; color: var(--faint); font-size: 10px; white-space: nowrap; }
+.chart-table { max-height: 260px; overflow: auto; margin-top: 8px; }
+.chart-table table { border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-table th, .chart-table td { padding: 2px 10px; border: 1px solid var(--hairline); text-align: right; font-weight: 400; }
+.chart-table thead th { color: var(--muted); }
+
+.search-bar { display: grid; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--hairline); }
+.search-words input { height: 32px; font-size: 14px; }
+.search-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.search-picks select { max-width: 24ch; }
+.search-count { margin: 0; padding: 6px 20px; border-bottom: 1px solid var(--hairline); color: var(--faint); font-size: 11px; }
+
+@media (max-width: 700px) {
+  .goal { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  .goal-name { grid-column: 1; grid-row: 2; }
+  .goal > .status { grid-column: 1; grid-row: 1; }
+  .goal-age { grid-column: 2; grid-row: 1; }
+  .goal-text { grid-column: 1 / -1; grid-row: 3; }
+  .alert { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .indicator { grid-template-columns: minmax(0, 1fr) auto; }
+  .indicator-name { grid-column: 1; grid-row: 1; }
+  .reading { grid-column: 2; grid-row: 1; justify-self: end; }
+  .pair, .why { grid-column: 1 / -1; }
+  .matrix tr > :first-child { width: 104px; min-width: 104px; padding-left: 12px; }
+  .matrix td, .matrix thead th:not(:first-child) { width: 232px; min-width: 232px; }
+  .chart, .block-of > h3, .post-row, .goal, .alert, .indicator, .none { padding-left: 12px; padding-right: 12px; }
+}
