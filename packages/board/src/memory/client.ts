@@ -156,13 +156,21 @@ export function client({ url, key, bank }: Place, { timeout }: { timeout?: numbe
       await must(z.looseObject({ success: z.literal(true) }), 'POST', `${banks}/memories`, { items })
     },
 
-    /** The work the server has queued or under way. */
+    /** The server's records of work, queued, under way, and done. One that is done still holds what it was given. */
     async operations() {
-      const Page = z.looseObject({ operations: z.array(Operation) })
-      const waiting = await Promise.all(['pending', 'processing'].map((status) => ask(Page, 'GET', `${banks}/operations?status=${status}&limit=100`)))
-      return waiting.flatMap((page) => page?.operations ?? [])
+      const Page = z.looseObject({ operations: z.array(Operation), total: z.number() })
+      const all: z.infer<typeof Operation>[] = []
+      while (true) {
+        const page = await ask(Page, 'GET', `${banks}/operations?limit=100&offset=${all.length}`)
+        if (page === null) return all
+        all.push(...page.operations)
+        if (page.operations.length === 0 || all.length >= page.total) return all
+      }
     },
+    /** Stops one that is queued or under way, and keeps its record. */
     cancel: async (id: string) => void (await ask(z.looseObject({}), 'DELETE', `${banks}/operations/${encodeURIComponent(id)}`)),
+    /** Deletes the record of one that is over. */
+    deleteOperation: async (id: string) => void (await ask(z.looseObject({}), 'DELETE', `${banks}/operations/${encodeURIComponent(id)}/delete`)),
 
     async recall(query: string): Promise<ServerMemory[]> {
       const found = await ask(z.looseObject({ results: z.array(Memory) }), 'POST', `${banks}/memories/recall`, { query, types: ['world', 'experience'] }, { most: READ * 2 })

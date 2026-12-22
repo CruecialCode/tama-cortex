@@ -286,7 +286,7 @@ async function forgetting(run: Run): Promise<void> {
   const kept = await keptOf(memory, id)
   const corpusNow = await held(run)
   const citing = corpusNow.board?.citing(id) ?? []
-  const found = kept.turns !== null || kept.memories !== null
+  const found = kept.turns !== null || kept.memories !== null || kept.records > 0
   let pending = false
   if (yes) {
     // Said even of one that isn't here, so that no later sync brings it.
@@ -295,13 +295,14 @@ async function forgetting(run: Run): Promise<void> {
     await state.save()
     ;({ pending } = await forget(memory, id))
   }
-  if (flags.json) return result({ session: id, removed: yes && found, turns: kept.turns, memories: kept.memories, pending, citing: citing.map(citation), ...(corpusNow.board === null ? { posts_unknown: corpusNow.why } : {}) })
+  if (flags.json) return result({ session: id, removed: yes && found, turns: kept.turns, memories: kept.memories, records: kept.records, pending, citing: citing.map(citation), ...(corpusNow.board === null ? { posts_unknown: corpusNow.why } : {}) })
   const verb = yes ? 'removed' : 'would remove'
   out(
     [
       !found && `nothing is kept of session ${id}`,
       kept.turns !== null && `${verb}  the session's ${plural(kept.turns, 'turn')}`,
       kept.memories !== null && `${verb}  its document, and the ${kept.memories === 1 ? '1 memory' : `${kept.memories} memories`} drawn from it`,
+      kept.records > 0 && `${verb}  the server's ${plural(kept.records, 'record')} of saving it, which ${kept.records === 1 ? 'holds' : 'hold'} its text`,
       pending && 'the server was still saving it: run this again in a minute',
       citing.length > 0 && `stays on the board: ${citedBy(citing)}`,
       corpusNow.board === null && `posts that cite it stay on the board (${corpusNow.why})`,

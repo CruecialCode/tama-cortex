@@ -22,6 +22,7 @@ beforeEach(() => {
   memory.requests.length = 0
   memory.bank().sessions.clear()
   memory.bank().documents.clear()
+  memory.bank().operations.clear()
   Object.assign(memory.state, { mode: 'ok', open: false, llm: false, retention: 0 })
 })
 
@@ -275,6 +276,22 @@ describe('status', () => {
 })
 
 describe('forget', () => {
+  it('takes the text out of the records of saving it, the finished ones too', async () => {
+    const { id } = await session('QUEUE-words.')
+    const records = memory.bank().operations
+    for (let at = 0; at < 120; at++) records.set(`other-${at}`, { id: `other-${at}`, status: 'completed', document_id: 'session:other', payload: 'another session' })
+    for (const status of ['completed', 'failed', 'pending', 'processing'])
+      records.set(status, { id: status, status, document_id: `session:${id}`, payload: 'QUEUE-words.' })
+    expect(await ran(['memory', 'forget', id])).toContain("would remove  the server's 4 records of saving it")
+    expect(records.size).toBe(124)
+
+    const removed = await ran(['memory', 'forget', id, '--yes'])
+    expect([...records.values()].filter((record) => record.payload.includes('QUEUE-words'))).toEqual([])
+    expect(records.size).toBe(120)
+    // One was under way, and may yet write.
+    expect(removed).toContain('run this again')
+  })
+
   it('previews, then deletes the session and its document, and no sync brings it back unasked', async () => {
     const log = claudeLog('forgotten-1')
     const path = join(cortex.claude, 'projects', '-tmp-made-up', 'forgotten.jsonl')

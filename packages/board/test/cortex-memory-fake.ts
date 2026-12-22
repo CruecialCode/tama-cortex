@@ -9,7 +9,9 @@ import { env, tmp, url } from './cli-harness.ts'
 
 type Turn = { seq: number; id: string; role: string; at: string; content: string }
 type Session = { turns: Turn[]; metadata: Record<string, string> }
-type Bank = { sessions: Map<string, Session>; documents: Map<string, string> }
+/** A record of the server's work. A real one keeps what it was given, finished or not. */
+type Operation = { id: string; status: string; document_id: string | null; payload: string }
+type Bank = { sessions: Map<string, Session>; documents: Map<string, string>; operations: Map<string, Operation> }
 
 export const KEY = 'fake-memory-key'
 const NOW = '2026-12-22T05:00:00.000000Z'
@@ -29,7 +31,7 @@ export async function fakeMemory(host = '127.0.0.1') {
     /** A write whose address or body holds this fails, as a server's own error does. */
     refuses: '',
   }
-  const bankOf = (name: string) => banks.get(name) ?? banks.set(name, { sessions: new Map(), documents: new Map() }).get(name)!
+  const bankOf = (name: string) => banks.get(name) ?? banks.set(name, { sessions: new Map(), documents: new Map(), operations: new Map() }).get(name)!
 
   const server = createServer((request, response) => {
     let body = ''
@@ -64,7 +66,21 @@ export async function fakeMemory(host = '127.0.0.1') {
       const summary = (session_id: string, session: Session) => ({ session_id, document_id: `session:${session_id}`, turn_count: session.turns.length, created_at: NOW, last_event_at: NOW, metadata: session.metadata })
 
       if (kind === 'config') return reply(200, { bank_id: name, config: { session_retention_days: state.retention, session_document: true }, overrides: {} })
-      if (kind === 'operations') return reply(200, { bank_id: name, total: 0, operations: [] })
+      if (kind === 'operations' && id === undefined) {
+        const all = [...bank.operations.values()].map(({ payload, ...record }) => ({ ...record, task_type: 'retain' }))
+        const { items, ...paged } = page(all)
+        return reply(200, { bank_id: name, ...paged, operations: items })
+      }
+      if (kind === 'operations') {
+        const record = bank.operations.get(id!)
+        if (!record) return reply(404, { detail: `Operation ${id} not found for bank ${name}` })
+        const under = record.status === 'pending' || record.status === 'processing'
+        // Cancelling takes what is queued or under way, and deleting only what is over.
+        if (more === 'delete' ? under : !under) return reply(409, { detail: `Operation ${id} has status '${record.status}'` })
+        if (more === 'delete') bank.operations.delete(id!)
+        else record.status = 'cancelled'
+        return reply(200, { success: true, message: 'done', operation_id: id })
+      }
       if (kind === 'reflect') {
         if (!state.llm) return reply(400, { detail: "Reflect requires an LLM provider. Current provider is set to 'none'. Set HINDSIGHT_API_LLM_PROVIDER to a real provider (e.g., openai, anthropic, gemini)." })
         return reply(200, { text: 'A retry blocks only its batch.\n\nThe cap is three.', based_on: { memories: [...bank.documents].map(([document_id, text]) => ({ id: document_id, text, document_id })) } })
