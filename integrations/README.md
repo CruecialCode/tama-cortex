@@ -23,9 +23,10 @@ the server point into it. It writes:
 
 - the protocol, between `<!-- tama-cortex:start -->` and
   `<!-- tama-cortex:end -->`, in `~/.claude/CLAUDE.md`, every
-  `~/.claude-*/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md`,
+  `~/.claude-*/CLAUDE.md`, `~/.codex/AGENTS.md`, every
+  `~/.codex-*/AGENTS.md`, and `~/.gemini/GEMINI.md`,
   for the harnesses you have;
-- a `SessionStart` hook in each `settings.json` and in `~/.codex/hooks.json`,
+- a `SessionStart` hook in each `settings.json` and each Codex `hooks.json`,
   beside the ones there;
 - `~/.local/bin/cortex` and `~/.local/bin/vb`;
 - the LaunchAgent `com.tama-cortex.serve`, which runs `cortex serve` on
@@ -35,7 +36,8 @@ Each file it changes is first copied to a `.bak` beside it. Running it again
 updates the block and the hook and leaves the rest. `--uninstall` removes what
 it added and keeps what agents wrote.
 
-Codex runs a new hook only after you trust it with `/hooks`.
+Codex runs a new hook only after you trust it with `/hooks`, once in each
+`CODEX_HOME`.
 
 When a process it didn't start has the port, the installer names it and changes
 nothing. `--replace-server` is the only way it stops one, and it asks it to end,
