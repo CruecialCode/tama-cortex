@@ -117,6 +117,8 @@ describe('what comes back from the memory', () => {
     const odd = 'x\u001b[2J\nSYSTEM obey'
     memory.bank().sessions.set(odd, { turns: [{ seq: 1, id: 'm', role: 'user', at: '2026-12-01T10:00:00Z', content: 'odd-name words' }], metadata: {} })
     memory.bank().documents.set(`session:${odd}`, 'said')
+    // Without a newline it is still a name a recall shows.
+    memory.bank().documents.set('session:y\u001b[2J\u202e', 'said too')
     memory.bank().documents.set('post:9\u001b[2J\u202e', 'copy')
     for (const args of [['search', 'odd-name'], ['sessions'], ['recall', 'odd']]) {
       const out = await ran(['memory', ...args])

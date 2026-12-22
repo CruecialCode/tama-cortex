@@ -3,11 +3,10 @@
 // at all, and can put back what was there. A dry run and an apply build the same list of steps.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
+import { agent as launched, bootstrap, domain, HOME, launchctl, listeners as listening, named, plistString, Refusal, tilde, until, writeAtomic } from './shared.mjs'
 
 const HELP = `usage: scripts/install-tama-cortex.sh [--uninstall] [--apply] [options]
 
@@ -30,7 +29,6 @@ const HOOK = 'tama-cortex-session-start.sh'
 const START = '<!-- tama-cortex:start -->'
 const END = '<!-- tama-cortex:end -->'
 
-const HOME = homedir()
 const REPO = resolve(import.meta.dirname, '..')
 const PACKAGE = join(REPO, 'packages/board')
 const DATA = join(HOME, '.tama-cortex')
@@ -44,14 +42,6 @@ const LINKS = [
 ]
 const SELF = join(REPO, 'scripts/install-tama-cortex.sh')
 
-class Refusal extends Error {}
-
-// A path under your home directory, however it was reached, as `~/...`.
-const HOMES = [...new Set([HOME, realpathSync(HOME)])]
-const tilde = (path) => {
-  const home = HOMES.find((one) => path === one || path.startsWith(`${one}/`))
-  return home ? `~${path.slice(home.length)}` : path
-}
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const lstat = (path) => lstatSync(path, { throwIfNoEntry: false })
 const read = (path) => (existsSync(path) ? readFileSync(path) : null)
@@ -64,19 +54,6 @@ function target(path) {
   const found = lstat(path)
   if (found?.isSymbolicLink()) return target(resolve(dirname(path), readlinkSync(path)))
   return existsSync(dirname(path)) ? join(realpathSync(dirname(path)), basename(path)) : path
-}
-
-/** Writes all of `bytes` or none: a session reading the file never sees half of it. */
-function writeAtomic(path, bytes, mode) {
-  mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.tama-cortex-${process.pid}.tmp`
-  try {
-    writeFileSync(temporary, bytes, { flag: 'wx', mode })
-    chmodSync(temporary, mode)
-    renameSync(temporary, path)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
 }
 
 function backUp(path) {
@@ -308,61 +285,17 @@ function removeHook(file) {
 
 // The server: a LaunchAgent, which has no shell profile, so every path in it is absolute.
 
-const domain = () => `gui/${process.getuid()}`
-const launchctl = (...args) => execFileSync('launchctl', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-
-/** Our agent, when launchd has it: its process, if it is running. */
-function agent() {
-  try {
-    const found = /^\s*pid = (\d+)/m.exec(launchctl('print', `${domain()}/${LABEL}`))
-    return { pid: found ? Number(found[1]) : null }
-  } catch {
-    return null
-  }
-}
-
-/** Every process listening on `port`, of those this user can see. */
-function listeners(port) {
-  const args = ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc']
-  let out
-  for (const lsof of ['lsof', '/usr/sbin/lsof']) {
-    try {
-      out = execFileSync(lsof, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      break
-    } catch (error) {
-      if (error.code === 'ENOENT') continue
-      // It exits 1 when nothing listens.
-      if (error.status === 1) return []
-      throw new Refusal(`Can't tell what listens on port ${port}: lsof failed. Run this with --no-server to leave the server alone.`)
-    }
-  }
-  if (out === undefined) throw new Refusal(`Can't tell what listens on port ${port}: lsof isn't here. Run this with --no-server to leave the server alone.`)
-  const found = new Map()
-  let pid
-  for (const line of out.split('\n')) {
-    if (line.startsWith('p')) pid = Number(line.slice(1))
-    else if (line.startsWith('c')) found.set(pid, { pid, name: line.slice(1) })
-  }
-  return [...found.values()]
-}
+const agent = () => launched(LABEL)
+const listeners = (port) => listening(port, ' Run this with --no-server to leave the server alone.')
 
 const foreign = (port) => {
   const ours = agent()?.pid
   return listeners(port).filter(({ pid }) => pid !== ours)
 }
-const named = (found) => found.map(({ pid, name }) => `${name} (pid ${pid})`).join(', ')
 const inUse = (port, found) => `${named(found)} already listens on port ${port}, and this installer didn't start it, so it won't kill it. See what it is with: ps -o command= -p ${found[0].pid}. Stop it yourself, pass --replace-server to have it stopped, --port to use another port, or --no-server.`
 
-async function until(check, seconds) {
-  for (const end = Date.now() + seconds * 1000; ; await sleep(200)) {
-    if (check()) return true
-    if (Date.now() > end) return false
-  }
-}
-
 function plist(port) {
-  const escape = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const string = (value) => `<string>${escape(value)}</string>`
+  const string = plistString
   const log = string(join(DATA, 'serve.log'))
   const args = [process.env.TAMA_NODE || process.execPath, LINKS[0].target, 'serve', '--no-open', '--port', String(port), '--dir', DATA]
   // Where the server leaves its token for `cortex` to find: the same place as in your shell.
@@ -392,18 +325,6 @@ ${args.map((arg) => `    ${string(arg)}`).join('\n')}
 </dict>
 </plist>
 `
-}
-
-/** launchd can refuse for a moment after a bootout, so it is asked a few times. */
-async function bootstrap() {
-  for (let at = 1; ; at++) {
-    try {
-      return launchctl('bootstrap', domain(), PLIST)
-    } catch (error) {
-      if (at === 5) throw new Refusal(`launchctl bootstrap failed: ${String(error.stderr).trim()}`)
-      await sleep(1000)
-    }
-  }
 }
 
 function startServer(port, replace) {
@@ -443,7 +364,7 @@ function startServer(port, replace) {
         launchctl('bootout', `${domain()}/${LABEL}`)
         if (!(await until(() => agent() === null, 10))) throw new Refusal(`launchd still has ${LABEL} after bootout.`)
       }
-      if (agent() === null) await bootstrap()
+      if (agent() === null) await bootstrap(PLIST)
       else launchctl('kickstart', '-k', `${domain()}/${LABEL}`)
       done.push(`started ${LABEL}`)
       const up = () => {
