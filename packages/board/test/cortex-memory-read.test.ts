@@ -23,7 +23,7 @@ beforeEach(() => {
   memory.bank().sessions.clear()
   memory.bank().documents.clear()
   memory.bank().operations.clear()
-  Object.assign(memory.state, { mode: 'ok', open: false, llm: false, retention: 0 })
+  Object.assign(memory.state, { mode: 'ok', open: false, llm: false, retention: 0, traces: false })
 })
 
 type Cortex = Awaited<ReturnType<typeof cortexOn>>
@@ -262,6 +262,14 @@ describe('status', () => {
     expect(out).toContain('warning    it answers without the key')
     expect(out).toContain('warning    it is set to delete turns after 7 days')
     expect(out).toContain('llm        configured')
+  })
+
+  it('warns when it records the text it reads, and forget says that stays', async () => {
+    const { id } = await session('One.')
+    expect(await ran(['memory', 'forget', id])).not.toContain('trace')
+    memory.state.traces = true
+    expect(await ran(['memory', 'status'])).toContain('HINDSIGHT_API_LLM_TRACE_ENABLED=false')
+    expect(await ran(['memory', 'forget', id, '--yes'])).toContain('a trace of its text stays on the server')
   })
 
   it('warns when another machine could reach it', async () => {

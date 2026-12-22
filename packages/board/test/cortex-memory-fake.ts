@@ -26,6 +26,8 @@ export async function fakeMemory(host = '127.0.0.1') {
     open: false,
     llm: false,
     retention: 0,
+    /** Whether it records what its models are given, which 1.4.0 does unless told not to. */
+    traces: false,
     /** Where `redirect` sends a request. */
     elsewhere: '',
     /** A write whose address or body holds this fails, as a server's own error does. */
@@ -49,7 +51,7 @@ export async function fakeMemory(host = '127.0.0.1') {
       if (state.mode === 'redirect') return void response.writeHead(307, { location: `${state.elsewhere}${request.url}` }).end('{}')
       if (state.refuses && method === 'POST' && `${address.pathname}${body}`.includes(state.refuses)) return reply(500, { detail: 'insert or update on table violates foreign key constraint' })
       if (address.pathname === '/health') return reply(200, { status: 'healthy', database: 'connected' })
-      if (address.pathname === '/version') return reply(200, { api_version: '1.4.0', features: { sessions: true } })
+      if (address.pathname === '/version') return reply(200, { api_version: '1.4.0', features: { sessions: true, llm_trace: state.traces } })
       if (!state.open && request.headers.authorization !== `Bearer ${KEY}`) return reply(401, { detail: 'Authentication failed: Invalid API key' })
       if (address.pathname === '/v1/default/banks') return reply(200, { banks: [...banks.keys()].map((bank_id) => ({ bank_id })), total: banks.size })
 

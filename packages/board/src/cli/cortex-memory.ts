@@ -284,6 +284,7 @@ async function forgetting(run: Run): Promise<void> {
   const id = sessionId(run)
   const yes = values.yes === true
   const kept = await keptOf(memory, id)
+  const { traces } = await memory.version()
   const corpusNow = await held(run)
   const citing = corpusNow.board?.citing(id) ?? []
   const found = kept.turns !== null || kept.memories !== null || kept.records > 0
@@ -295,7 +296,7 @@ async function forgetting(run: Run): Promise<void> {
     await state.save()
     ;({ pending } = await forget(memory, id))
   }
-  if (flags.json) return result({ session: id, removed: yes && found, turns: kept.turns, memories: kept.memories, records: kept.records, pending, citing: citing.map(citation), ...(corpusNow.board === null ? { posts_unknown: corpusNow.why } : {}) })
+  if (flags.json) return result({ session: id, removed: yes && found, turns: kept.turns, memories: kept.memories, records: kept.records, pending, traces, citing: citing.map(citation), ...(corpusNow.board === null ? { posts_unknown: corpusNow.why } : {}) })
   const verb = yes ? 'removed' : 'would remove'
   out(
     [
@@ -303,6 +304,7 @@ async function forgetting(run: Run): Promise<void> {
       kept.turns !== null && `${verb}  the session's ${plural(kept.turns, 'turn')}`,
       kept.memories !== null && `${verb}  its document, and the ${kept.memories === 1 ? '1 memory' : `${kept.memories} memories`} drawn from it`,
       kept.records > 0 && `${verb}  the server's ${plural(kept.records, 'record')} of saving it, which ${kept.records === 1 ? 'holds' : 'hold'} its text`,
+      found && traces && 'a trace of its text stays on the server for about a day: it records what it reads',
       pending && 'the server was still saving it: run this again in a minute',
       citing.length > 0 && `stays on the board: ${citedBy(citing)}`,
       corpusNow.board === null && `posts that cite it stay on the board (${corpusNow.why})`,
@@ -484,8 +486,9 @@ async function status(run: Run): Promise<void> {
   const { flags, out, result, memory } = run
   if (run.args.length > 0) throw run.usage('status takes no arguments.')
   let version: string
+  let traces: boolean
   try {
-    version = await memory.version()
+    ;({ version, traces } = await memory.version())
   } catch (error) {
     if (!(error instanceof MemoryError) || error.reason !== 'memory_not_running') throw error
     if (flags.json) return result({ running: false, url: memory.url, message: error.message })
@@ -507,6 +510,7 @@ async function status(run: Run): Promise<void> {
     !isThisMachine(new URL(memory.url).hostname) && `it is not on this machine: what you send goes to ${new URL(memory.url).host}`,
     outside.length > 0 && `it answers at ${outside.join(', ')}, so other machines can reach it. Bind it to 127.0.0.1`,
     open && 'it answers without the key: anyone who reaches it reads everything. Set a tenant API key',
+    traces && 'it records the text it reads for about a day, where forget cannot reach. Set HINDSIGHT_API_LLM_TRACE_ENABLED=false',
     (inside?.days ?? 0) > 0 && `it is set to delete turns after ${plural(inside!.days!, 'day')}. Set HINDSIGHT_API_SESSION_RETENTION_DAYS=0`,
   ].filter(Boolean) as string[]
   if (flags.json) return result({ running: true, url: memory.url, version, bank: memory.bank, ...(inside ? { sessions: inside.sessions, turns: inside.turns, posts: inside.posts, session_documents: inside.documents, retention_days: inside.days, llm: inside.llm } : { error: refused }), warnings })

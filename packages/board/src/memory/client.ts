@@ -122,7 +122,11 @@ export function client({ url, key, bank }: Place, { timeout }: { timeout?: numbe
     url,
     bank,
 
-    version: async () => (await must(z.looseObject({ api_version: z.string() }), 'GET', '/version')).api_version,
+    /** Its version, and whether it records what its models are given, the local ones too. */
+    async version() {
+      const { api_version, features } = await must(z.looseObject({ api_version: z.string(), features: z.looseObject({ llm_trace: z.boolean().nullish() }).nullish() }), 'GET', '/version')
+      return { version: api_version, traces: features?.llm_trace === true }
+    },
 
     sessions: () => every(Session, '/sessions', 500),
     /** The most recently active sessions, and how many there are. */
