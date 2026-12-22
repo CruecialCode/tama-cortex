@@ -3,7 +3,7 @@
 // say, so posting one again adds nothing.
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { isFlagKind, ModelSlug, Telemetry } from '../contract/telemetry.ts'
+import { isFlagKind, isKnowledgeKind, ModelSlug, Telemetry } from '../contract/telemetry.ts'
 import { oneLine } from '../cortex/markdown.ts'
 import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
 import { add, namesPrivateVault, redact, said, type Found } from './redact.ts'
@@ -70,6 +70,10 @@ function gate(text: string, fields: Record<string, unknown>, redacted: Found): {
   if (changed.has('ref_id')) return { field: 'ref_id', why: 'it holds what looks like a secret' }
   // A person's post outranks an agent's, so no agent may write one for them.
   if (parsed.data.harness === 'human') return { field: 'harness', why: 'ingest posts what agents say, never as a person: they post with cortex log' }
+  // What `log` refuses too: the fields allow it, and a reader would take it for something else.
+  const { kind, status, stance, remember_for_later } = parsed.data
+  if (kind === 'scoreboard' && status === undefined) return { field: 'status', why: 'a scoreboard says where the goal stands: on-track, at-risk, failing, blocked, or done' }
+  if (stance === 'supersedes' && !isKnowledgeKind(kind) && !remember_for_later) return { field: 'stance', why: `what replaces a post has to last, and a ${kind} doesn't: give the replaced post's kind, or remember_for_later` }
   if (body.length > MESSAGE_TEXT_MAX) return { field: 'text', why: `it is over ${MESSAGE_TEXT_MAX} characters` }
   const answers = parsed.data.stance !== undefined || parsed.data.resolution !== undefined || isFlagKind(parsed.data.kind)
   return { post: { text: body, telemetry: parsed.data, redacted: found, re: answers ? parsed.data.ref_id : undefined } }

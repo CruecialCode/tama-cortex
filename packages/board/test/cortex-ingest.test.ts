@@ -252,6 +252,8 @@ describe('the gate', () => {
       'claude-sonnet-5-6 ran at 2026-12-20T10:00:00.000Z, 41000 rows a second, lines 10-19',
       'the token refresh and basic authentication, max_tokens: 4000, password: string',
       '@vercel/board@1.2.3 needs `CORTEX_WORKSTREAM=$STREAM`',
+      // Joiners that an emoji and Persian writing are made with.
+      '\u{1f469}\u200d\u{1f4bb} wrote \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645',
       'the claim token (see a2.ts) has a password reset flow; tokens: 12k, a token bucket of 100',
     ]) {
       expect(redact(kept)).toEqual({ text: kept, found: {} })
@@ -272,6 +274,11 @@ describe('the gate', () => {
   ])('finds a secret written as %s', (written) => {
     const value = /pin/.test(written('')) ? ['48', '21'].join('') : ['Zq9', 'Xw2Lm8Rt'].join('')
     expect(redact(written(value)).text).not.toContain(value)
+  })
+
+  it.each(['\u200b', '\u2060', '\u00ad', '\ufeff', '\u200c', '\u200d', '\u202e'])('finds a key split by a character nobody sees (%j)', (mark) => {
+    const [head, tail] = [['sk-', 'Zq9Xw2'].join(''), 'Lm8RtZq9Xw2Lm8Rt']
+    expect(redact(`use ${head}${mark}${tail} now`).text).toBe('use [openai key] now')
   })
 
   it('turns a home directory into ~ and leaves no name behind', () => {
@@ -324,6 +331,12 @@ describe('a signals file', () => {
   it('refuses a ref_id that reads as a secret', () => {
     const secret = ['gh', 'p_', 'Zq9Xw2Lm8Rt'.repeat(3)].join('')
     expect(() => fromFile(lines({ kind: 'learning', text: 'x', ref_id: secret }), WHO)).toThrow('line 1: ref_id: it holds what looks like a secret')
+  })
+
+  it('refuses what log refuses: a goal with no status, and a replacement that would not last', () => {
+    expect(() => fromFile(lines({ kind: 'scoreboard', text: 'Goal: ship.' }), WHO)).toThrow('line 1: status: ')
+    expect(() => fromFile(lines({ kind: 'update', text: 'x', stance: 'supersedes', ref_id: '4' }), WHO)).toThrow('line 1: stance: ')
+    expect(fromFile(lines({ kind: 'update', text: 'x', stance: 'supersedes', ref_id: '4', remember_for_later: true }), WHO).posts).toHaveLength(1)
   })
 
   it('never posts as a person', () => {

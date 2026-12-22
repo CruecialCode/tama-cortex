@@ -175,8 +175,13 @@ function looksRandom(run: string): boolean {
 export function redact(text: string): { text: string; found: Found } {
   const found: Found = {}
   const took = (type: string) => (found[type] = (found[type] ?? 0) + 1)
-  // Control characters can hide what a terminal then shows, and the board refuses some.
-  let clean = text.replace(/\r\n?/g, '\n').replace(/(?![\n\t])\p{Cc}/gu, '')
+  // Characters nobody sees, controls and Unicode's formatting marks, would split a key so that no rule
+  // knows it, and a brief that drops them would then show it whole. The joiners that words and emoji
+  // need stay, except inside a run of ASCII.
+  let clean = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/(?<=[!-~])[\u200c\u200d]+(?=[!-~])/g, '')
+    .replace(/(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}]/gu, '')
   const home = homedir()
   if (home.length > 1) {
     const parts = clean.split(home)
