@@ -5,8 +5,8 @@ import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { afterEach, describe, expect, it } from 'vitest'
-import { localHandle } from '../src/cli/serve.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { localHandle, serveLocal } from '../src/cli/serve.ts'
 import { localTokenFile } from '../src/client/node.ts'
 import { BOARD_URL, caller, personToken, testAuth, testBoard } from './harness.ts'
 import { CLI, tmp } from './cli-harness.ts'
@@ -193,6 +193,21 @@ describe('vb serve', () => {
     second.child.kill('SIGINT')
     expect(await second.exited).toBe(0)
   })
+
+  it('takes your token for as long as it runs, however long that is', async () => {
+    const dir = await tmp('board-long-')
+    vi.stubEnv('XDG_CONFIG_HOME', join(dir, 'config'))
+    const served = await serveLocal({ dir: join(dir, 'board'), port: 0 })
+    try {
+      const { token } = JSON.parse(await readFile(localTokenFile(served.url), 'utf8')) as { token: string }
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 400 * 24 * 60 * 60_000 })
+      expect((await fetch(`${served.url}/me`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+      await served.close()
+    }
+  }, 60_000)
 
   it('carries over the log and files an earlier vb serve kept in .board/board.db', async () => {
     const { project, env } = await setup()
