@@ -94,6 +94,9 @@ The contract is `packages/board/src/memory/types.ts`.
    `cortex ingest`: text is redacted, a tool is one line with its name and
    whether it failed (never its input or output), a turn that names or reads a
    private vault path is dropped whole, and a session that ran there is left out.
+   A read counts however the path is written, a search whose result lists a
+   private note included. Only that turn is dropped: what an agent says of the
+   note in a later turn is kept (see [Privacy](#privacy)).
 3. **The memory keeps the turns** and, after the session has been quiet for 10
    minutes (Hindsight's default), saves what the person and the agent said as a
    document that `recall` can find by meaning. `search` finds turns at once.
@@ -410,8 +413,8 @@ Every command takes `--json`. `--timeout` bounds one request.
   line for each tool with its name and whether it failed;
 - a document per session, made from what the two said, with its vectors;
 - a copy of each lasting post that stands, redacted;
-- beside the database, `sync.json`: a hash of each log's path with its size and
-  time, and the IDs of sessions you forgot;
+- beside the database, `sync.json`, a hash of each log's path with its size and
+  time, and `forgotten`, the IDs of the sessions you forgot;
 - records of the server's own work, which keep a session's text until
   `cortex memory forget` deletes them.
 
@@ -441,14 +444,21 @@ the server is db.internal.example, at 10.0.4.12
 ```
 
 So names, addresses, health, money, client names, internal hosts, and a password
-said in plain words are stored as they were said. A turn that names a private
-vault path is dropped; private matter that names no path is not. Read the
+said in plain words are stored as they were said. So is a key that is a UUID or
+40 hex digits, unless something calls it a token or a secret: a record needs
+those shapes for its commits and IDs. A turn that names a private vault path is
+dropped; private matter that names no path is not. That includes a later turn
+that goes on about a note an earlier turn read, and a path inside a vault that
+neither says `vault` nor `10-19`, such as `~/Notes/11 Health/`. Read the
 preview's counts, leave out a session you would not want kept, and
 `cortex memory forget` one that got in.
 
 **Who can read it.** Every process that runs as you can read the key file, so
 every agent on the machine can read every session. That is what a shared memory
-is here. It is not access control.
+is here. It is not access control. Before `cortex memory` gives its key or any
+text to what listens on the port, it asks it, with no key, whether it is
+Hindsight. That stops another program that happens to hold the port, not one
+that pretends.
 
 **What an agent reads goes to its provider.** What `search`, `read`, `recall`,
 and `sessions` print is part of the context of the agent that ran them, and that
@@ -582,6 +592,9 @@ started com.tama-cortex.memory again, and it passed its checks
 
 A backup is the whole database: sessions, turns, documents, and vectors. It
 holds no key, no setting, no list of forgotten sessions, and none of the board.
+After a restore, the next `sync` sends again each session the memory now holds
+less of than was sent, if its log is still there. It does not take out a session
+you forgot after the backup was made.
 To restore on a new machine, run `--apply` first, then `--restore`. It is not encrypted. The board has
 its own files under `~/.tama-cortex`; this does not back them up.
 
@@ -621,8 +634,15 @@ Postgres reuses the space rather than giving it back at once.
 
 [`cortex memory forget`](#forget-a-session) removes its turns, the document made
 from it with its vectors, and the server's records of saving it, and keeps any
-later `sync --all` from sending it again. It does not remove posts that cite it,
-backups, or the harness's own log on disk.
+later `sync --all` from sending it again, to this memory or another address of
+it. It does not remove posts that cite it, backups, or the harness's own log on
+disk. A session forked or resumed under a new ID carries the old words with it,
+and is sent like any other.
+
+The words stay on disk for a while, in Postgres's files, its search indexes, and
+its write-ahead log: deleted rows are not scrubbed. In a trial, after `forget`
+no table, and not `memory.log`, held them, the data files still did until a
+`vacuum full`, and the write-ahead log did after that.
 
 ### Uninstall
 
@@ -713,5 +733,4 @@ that claim.
 - **One key, one bank.** Every agent reads everything.
 - **One machine.** `cortex memory` sends over `http` only to this machine. A
   memory elsewhere needs `https`, and this installer doesn't set one up.
-- **Deleted is not scrubbed.** Removed rows can stay in Postgres's files until
-  it reuses them.
+- **Deleted is not scrubbed** (see [What forgetting leaves](#what-forgetting-leaves)).
