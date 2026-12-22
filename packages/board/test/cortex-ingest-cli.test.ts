@@ -251,6 +251,7 @@ describe('--latest', () => {
       ['.claude/projects/-srv-web/old.jsonl', [claude('11111111-1111-4222-8333-444455556666').user('old')], 1_000],
       ['.claude-other/projects/-srv-web/new.jsonl', [claude('22222222-1111-4222-8333-444455556666').user('new')], 2_000],
       ['.codex/sessions/2026/12/20/rollout.jsonl', [{ type: 'session_meta', payload: { id: '33333333-1111-4222-8333-444455556666', source: 'cli' } }], 3_000],
+      ['.codex-other/sessions/2026/12/21/rollout.jsonl', [{ type: 'session_meta', payload: { id: '44444444-1111-4222-8333-444455556666', source: 'cli' } }], 4_000],
     ]
     for (const [name, records, at] of logs) {
       const path = join(home, name)
@@ -259,10 +260,11 @@ describe('--latest', () => {
       await utimes(path, at, at)
     }
     const picked = async (args: string[], extra: NodeJS.ProcessEnv = {}) => /session {2}(\d{8})/.exec(await ran(['ingest', '--latest', ...args, '--digest'], { HOME: home, ...extra }))?.[1]
-    expect(await picked([])).toBe('33333333')
+    expect(await picked([])).toBe('44444444')
     expect(await picked(['claude'])).toBe('22222222')
     expect(await picked(['claude'], { CLAUDE_CONFIG_DIR: join(home, '.claude') })).toBe('11111111')
-    expect(await picked(['codex'])).toBe('33333333')
+    expect(await picked(['codex'])).toBe('44444444')
+    expect(await picked(['codex'], { CODEX_HOME: join(home, '.codex') })).toBe('33333333')
     expect(await ran(['ingest', '--latest', 'claude', '--digest', '--harness', 't3-code'], { HOME: home })).toContain('harness  t3-code')
     const none = await cortex(['ingest', '--latest', 'codex', '--digest'], { HOME: home, CODEX_HOME: join(home, 'nothing') })
     expect([none.code, none.stderr]).toEqual([2, expect.stringContaining("There's no codex session log")])

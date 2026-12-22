@@ -2,7 +2,7 @@
 // request, who wrote a turn is who the log shows, and sending again adds nothing. Every "secret" is
 // made up and put together here, so no scanner takes this file for a leak.
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, readFile, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readSession } from '../src/ingest/session.ts'
@@ -242,6 +242,34 @@ describe('cortex memory sync', () => {
     expect(posts.code).toBe(1)
     expect(posts.stdout).toContain('taken-2')
     expect(posts.stdout).toContain('posts      not synced')
+  })
+
+  it('says how to name a log only to someone who named none', async () => {
+    const cortex = await cortexOn(memory)
+    expect((await cortex.run(['memory', 'sync'])).stdout).toContain('--all')
+    const none = (await cortex.run(['memory', 'sync', '--all'])).stdout
+    expect(none).toContain('no logs')
+    expect(none).not.toContain('--all')
+  })
+
+  it("--all takes every home's logs, whichever one it was run with, and each log once", async () => {
+    const cortex = await cortexOn(memory)
+    const claude = (session: string) => jsonl([claudeLog(session).josh('Hello.')])
+    const codex = (session: string) => jsonl([{ type: 'session_meta', payload: { id: session, originator: 'codex_cli_rs', source: 'cli' } }, { type: 'event_msg', payload: { type: 'user_message', message: 'Hello.' } }])
+    const elsewhere = join(cortex.home, 'elsewhere')
+    for (const [path, text] of [
+      ['.claude/projects/-made-up/a.jsonl', claude('claude-first')],
+      ['.claude-work/projects/-made-up/b.jsonl', claude('claude-work')],
+      ['.claude-work/projects/-made-up/b/subagents/c.jsonl', claude('claude-sub-agent')],
+      ['elsewhere/projects/-made-up/d.jsonl', claude('claude-elsewhere')],
+      ['.codex/sessions/2026/12/21/e.jsonl', codex('codex-first')],
+      ['.codex-work/sessions/2026/12/21/f.jsonl', codex('codex-work')],
+    ] as const)
+      await write(join(cortex.home, path), text)
+    await symlink(join(cortex.home, '.claude-work'), join(cortex.home, '.claude-linked'))
+    const run = await cortex.run(['memory', 'sync', '--all', '--json'], { CLAUDE_CONFIG_DIR: elsewhere })
+    const { sessions } = JSON.parse(run.stdout) as { sessions: { session: string }[] }
+    expect(sessions.map((one) => one.session).sort()).toEqual(['claude-elsewhere', 'claude-first', 'claude-work', 'codex-first', 'codex-work'])
   })
 
   it('takes only the logs written to since --since', async () => {
