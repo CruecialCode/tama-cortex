@@ -168,7 +168,13 @@ async function sync(run: Run): Promise<void> {
   const lines: Line[] = []
   let sent = 0
   const redacted: Found = {}
-  const left = { dropped: 0, private: 0, unchanged: 0, forgotten: 0, unread: 0, unreadable: 0 }
+  const left = { dropped: 0, private: 0, unchanged: 0, forgotten: 0, unread: 0, unreadable: 0, refused: 0 }
+  // What the server refused is said after the rest is sent: one bad record mustn't hold everything behind it.
+  let failure: MemoryError | null = null
+  const refusal = (error: unknown): MemoryError => {
+    if (!(error instanceof MemoryError) || error.reason !== 'memory_failed') throw error
+    return (failure ??= error)
+  }
   for (const path of paths) {
     const info = await stat(path).catch(() => null)
     if (!named && info && since !== undefined && info.mtime.toISOString() < since) continue
@@ -196,7 +202,13 @@ async function sync(run: Run): Promise<void> {
         const line = lineOf(log)
         add(redacted, log.redacted)
         if (send) {
-          line.new = await sendLog(memory, log)
+          try {
+            line.new = await sendLog(memory, log)
+          } catch (error) {
+            refusal(error)
+            left.refused++
+            continue
+          }
           const at = state.forgotten.indexOf(log.id)
           if (at !== -1) state.forgotten.splice(at, 1)
         }
@@ -220,13 +232,24 @@ async function sync(run: Run): Promise<void> {
   else {
     const copies = copiesOf(corpusNow.entries)
     const changes = there === null ? null : changesFor(copies.items, await memory.documents())
-    if (send && changes) await sendKnowledge(memory, changes)
-    posts = { retain: changes?.retain.length ?? copies.items.length, unchanged: changes?.unchanged ?? null, remove: changes?.remove.length ?? null, redacted: copies.redacted, private: copies.private }
+    try {
+      if (send && changes) await sendKnowledge(memory, changes)
+      posts = { retain: changes?.retain.length ?? copies.items.length, unchanged: changes?.unchanged ?? null, remove: changes?.remove.length ?? null, redacted: copies.redacted, private: copies.private }
+    } catch (error) {
+      noPosts = refusal(error).message
+    }
     add(redacted, copies.redacted)
   }
   const expiring = send ? ((await memory.config())?.session_retention_days ?? 0) : 0
 
-  if (flags.json) return result({ sent: send, sessions: lines, ...left, redacted, posts, ...(noPosts ? { posts_skipped: noPosts } : {}), ...(unasked ? { memory: unasked } : {}), ...(expiring > 0 ? { retention_days: expiring } : {}) })
+  // Printed first, so what did go is known, and then the run fails with what didn't.
+  const done = () => {
+    if (failure) throw failure
+  }
+  if (flags.json) {
+    result({ sent: send, sessions: lines, ...left, redacted, posts, ...(noPosts ? { posts_skipped: noPosts } : {}), ...(unasked ? { memory: unasked } : {}), ...(expiring > 0 ? { retention_days: expiring } : {}) })
+    return done()
+  }
   // The largest, for a sync of everything can hold thousands.
   const [shownLines, rest] = lines.length > ROWS ? [[...lines].sort((a, b) => b.turns - a.turns).slice(0, ROWS), lines.length - ROWS] : [lines, 0]
   const rows = shownLines.map((line) =>
@@ -240,6 +263,7 @@ async function sync(run: Run): Promise<void> {
     left.unchanged > 0 && `unchanged  ${plural(left.unchanged, 'log')} since last sent`,
     left.forgotten > 0 && `forgotten  ${plural(left.forgotten, 'session')} left out. Naming its log sends it again`,
     left.unreadable > 0 && `unreadable ${plural(left.unreadable, 'log')}`,
+    left.refused > 0 && `not sent   ${plural(left.refused, 'session')} the memory refused. The next sync tries again`,
     left.unread > 0 && `unread     ${plural(left.unread, 'line')} too long or not a record`,
     posts && `posts      ${posts.retain} ${send ? 'kept' : 'to keep'}${posts.unchanged === null ? '' : `, ${posts.unchanged} unchanged, ${posts.remove} ${send ? 'deleted' : 'to delete'}`}${posts.private > 0 ? `, ${posts.private} left out as private` : ''}`,
     noPosts && `posts      not synced: ${noPosts}`,
@@ -250,6 +274,7 @@ async function sync(run: Run): Promise<void> {
   const total = `${plural(lines.length, 'session')}, ${plural(lines.reduce((sum, line) => sum + line.turns, 0), 'turn')}`
   const end = !send ? `${total}. nothing is sent until you pass --send` : `${total}, ${lines.reduce((sum, line) => sum + (line.new ?? 0), 0)} new`
   out([...rows, ...notes, end, ...(send && lines.some((line) => (line.new ?? 0) > 0) ? ['recall finds a session about 10 minutes after it is sent; search finds it now'] : [])].join('\n'))
+  done()
 }
 
 // forget

@@ -22,6 +22,7 @@ afterAll(() => memory.close())
 beforeEach(() => {
   memory.requests.length = 0
   memory.bank().sessions.clear()
+  memory.state.refuses = ''
 })
 
 /** Letters and digits that read as random, the same every run. */
@@ -214,6 +215,33 @@ describe('cortex memory sync', () => {
     await appendFile(path, jsonl([log.call('a', 'Read', { file_path: '/tmp/vault/11 Health/week.md' })]))
     await cortex.run(['memory', 'sync', '--all', '--send'])
     expect(memory.bank().sessions.has('live-2')).toBe(false)
+  })
+
+  it('sends the rest when the server refuses one session or the posts, and says so', async () => {
+    const cortex = await cortexOn(memory)
+    const folder = join(cortex.claude, 'projects', '-tmp-made-up')
+    await write(join(folder, 'a.jsonl'), jsonl([claudeLog('refused-1').josh('One.')]))
+    await write(join(folder, 'b.jsonl'), jsonl([claudeLog('taken-1').josh('Two.')]))
+    memory.state.refuses = 'refused-1'
+    const run = await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(run.code).toBe(1)
+    expect(run.stdout).toContain('taken-1')
+    expect(run.stdout).toContain('not sent   1 session the memory refused')
+    expect(run.stderr).toContain('foreign key')
+    expect([...memory.bank().sessions.keys()]).toEqual(['taken-1'])
+
+    // What was refused is tried again.
+    memory.state.refuses = ''
+    await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(memory.bank().sessions.has('refused-1')).toBe(true)
+
+    await cortex.run(['log', 'A fact the posts carry.', '--kind', 'learning'])
+    memory.state.refuses = '/memories'
+    await write(join(folder, 'c.jsonl'), jsonl([claudeLog('taken-2').josh('Three.')]))
+    const posts = await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(posts.code).toBe(1)
+    expect(posts.stdout).toContain('taken-2')
+    expect(posts.stdout).toContain('posts      not synced')
   })
 
   it('takes only the logs written to since --since', async () => {

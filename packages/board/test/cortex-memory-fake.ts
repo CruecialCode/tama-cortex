@@ -26,6 +26,8 @@ export async function fakeMemory(host = '127.0.0.1') {
     retention: 0,
     /** Where `redirect` sends a request. */
     elsewhere: '',
+    /** A write whose address or body holds this fails, as a server's own error does. */
+    refuses: '',
   }
   const bankOf = (name: string) => banks.get(name) ?? banks.set(name, { sessions: new Map(), documents: new Map() }).get(name)!
 
@@ -43,6 +45,7 @@ export async function fakeMemory(host = '127.0.0.1') {
       if (state.mode === 'slow') return
       if (state.mode === 'nonsense') return void response.end('<html>a page on the same port</html>')
       if (state.mode === 'redirect') return void response.writeHead(307, { location: `${state.elsewhere}${request.url}` }).end('{}')
+      if (state.refuses && method === 'POST' && `${address.pathname}${body}`.includes(state.refuses)) return reply(500, { detail: 'insert or update on table violates foreign key constraint' })
       if (address.pathname === '/health') return reply(200, { status: 'healthy', database: 'connected' })
       if (address.pathname === '/version') return reply(200, { api_version: '1.4.0', features: { sessions: true } })
       if (!state.open && request.headers.authorization !== `Bearer ${KEY}`) return reply(401, { detail: 'Authentication failed: Invalid API key' })
