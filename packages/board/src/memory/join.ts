@@ -34,8 +34,9 @@ export type Board = ReturnType<typeof board>
 export function sourceOf(document: string | null | undefined, held: Board | null): Source | null {
   const [, kind, id] = /^(post|session):(.+)$/.exec(document ?? '') ?? []
   if (id === undefined) return null
-  if (kind === 'session') return { kind: 'session', id }
-  return { kind: 'post', id, standing: held?.post(id)?.standing ?? 'gone' }
+  // The name is the server's to give: what can't be seen is taken out of it, as out of what it says.
+  if (kind === 'session') return { kind: 'session', id: oneLine(id, 80) }
+  return { kind: 'post', id: oneLine(id, 80), standing: held?.post(id)?.standing ?? 'gone' }
 }
 
 /** A session's saved text, a line of JSON a turn, as who said what. A piece of one may start mid-line. */
