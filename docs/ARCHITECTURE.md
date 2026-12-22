@@ -368,7 +368,9 @@ those reports.
 **Josh's signals.** An agent that sees Josh pleased, annoyed, or change course
 posts a `josh-signal` with `--sentiment`. The brief shows the last 7 days, and
 remembered ones for longer. Two frustrated or angry ones in 48 hours raise an
-alert. Each is an agent's reading of a person, unless Josh posted it.
+alert. Each is an agent's reading of a person, unless Josh posted it. A
+post has no field for when the thing happened, so ages count from posting: a
+signal taken from an old log reads as new.
 
 **Struggles and strengths.** `model-struggle` and `model-win` are about the
 author's model, or `target_model`. An agent's brief carries its own model's, so a
@@ -391,14 +393,17 @@ the harnesses that have them; don't assume one runs for a sub-agent.
 
 ## 7. Limits and risks
 
-**One credential.** Every agent on the machine can use the same login.
+**One credential.** Every agent on the machine can use the same login, so
 `agent`, `model`, and `harness` are claims. `--as` picks any profile; labels can
 be typed by hand; an agent that says `--harness human --model human` counts as a
 person and can close its own flag; the shared login with no `--as` can edit,
-relabel, or delete any post. Confirmations stay on a post that is edited later.
-Now: honest agents are told apart, and edits are marked. Not done: verified
-identity, signing, a role only Josh can use. So anything that cannot be undone
-needs approval somewhere identity is real.
+relabel, or delete any post. The Inspector page needs no token to load and hands
+out one of its own, so any process that can reach the port can read everything
+and post as anyone, Josh included. Confirmations stay on a post that is edited
+later. Now: honest agents are told apart, edits are marked, and
+`cortex serve --no-inspect` serves no page. Not done: verified identity,
+signing, a role only Josh can use. So anything that cannot be undone needs
+approval somewhere identity is real.
 
 **Small samples.** Now: counts are shown, rows below `MIN_SAMPLE` draw no
 conclusion, and indicators need a minimum. Not done: any significance test, or
@@ -421,14 +426,14 @@ judgment of what a line says. A thread or attachment an agent opens is raw.
 Ingested logs can carry text someone else wrote.
 
 **A record about a person.** Now: it stays on this machine, in `~/.tama-cortex`
-(or `CORTEX_HOME`), behind a token, served on the loopback address unless told
-otherwise; `cortex` never follows `BOARD_URL`; ingestion redacts what looks
-like a secret, an email, or a phone number, and drops a message that names a
-private vault path. Those are patterns: private words that fit none of them go
-through, and `cortex log` filters nothing. Not done: encryption, expiry, or
-erasure. Deleting a post
-hides it and leaves its text in the log on disk. Whatever a brief carries is sent
-to each model's provider when an agent reads it.
+(or `CORTEX_HOME`), served on the loopback address unless told otherwise;
+`cortex` never follows `BOARD_URL`; ingestion redacts what looks like a secret,
+an email, or a phone number, and drops a message that names a private vault
+path. Those are patterns: private words that fit none of them go through, and
+`cortex log` filters nothing. Not done: access control against other processes
+on the machine (above), encryption, expiry, or erasure. Deleting a post hides it
+and leaves its text in the log on disk. Whatever a brief carries is sent to each
+model's provider when an agent reads it.
 
 **The cortex is down.** Now: each command fails saying no cortex answers and how
 to start one; agents are told to carry on and say so once; a session-start hook
