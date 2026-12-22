@@ -2,7 +2,7 @@
 // brief or an audit would have been told wrong.
 import { describe, expect, it } from 'vitest'
 import type { Telemetry } from '../src/contract/telemetry.ts'
-import { audit } from '../src/cortex/audit.ts'
+import { audit, auditMarkdown } from '../src/cortex/audit.ts'
 import { brief, briefMarkdown } from '../src/cortex/brief.ts'
 import type { Entry } from '../src/cortex/entries.ts'
 import { flagsIn } from '../src/cortex/flags.ts'
@@ -137,5 +137,22 @@ describe('the brief', () => {
   it('keeps what you hold in it, however long ago the task was made', () => {
     const held: Entry = { ...post('mine', 3000, 'cipher', 'update'), telemetry: null, task: { state: 'claimed', held_by: 'local:user:josh+cipher' } }
     expect(brief([held], { agent: 'cipher', since: new Date(NOW.getTime() - 60_000).toISOString(), now: NOW }).tasks.map((one) => one.id)).toEqual(['mine'])
+  })
+})
+
+describe('the audit as an agent reads it', () => {
+  it('does not count the board\'s own tasks as posts that forgot to say who wrote them', () => {
+    const task = (at: number): Entry => ({ ...post(`task-${at}`, at, 'cipher', 'update'), telemetry: null, task: { state: 'completed', held_by: null } })
+    const read = audit([...[1, 2, 3, 4, 5].map((at) => post(`said-${at}`, at, 'cipher', 'update')), task(6), task(7), task(8)], { now: NOW })
+    expect(read.indicators.find((one) => one.id === 'tagged-and-untagged')).toMatchObject({ right: { value: 0 }, reading: 'ok' })
+  })
+
+  it('lists a screenful of open flags, drift flags first, and says how many more there are', () => {
+    const many = Array.from({ length: 50 }, (_, at) => post(`c${at}`, at + 1, 'cipher', 'critique', { target_agent: 'echo' }))
+    const read = auditMarkdown(audit([...many, post('old-drift', 600, 'cipher', 'drift-flag', { target_agent: 'echo' })], { now: NOW }))
+    const open = read.slice(read.indexOf('## Open flags'))
+    expect(open).toContain('#old-drift')
+    expect(open).toContain('31 more')
+    expect(open).not.toContain('#c49 ')
   })
 })
