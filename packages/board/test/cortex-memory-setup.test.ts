@@ -232,7 +232,14 @@ async function machine() {
   while (dbPort === port) dbPort = await freePort()
   const memory = join(home, '.tama-cortex/memory')
   const setup = (...args: string[]) => exec('/bin/bash', [join(repo, 'scripts/setup-memory.sh'), ...args], env)
-  const install = (...args: string[]) => setup('--port', String(port), '--db-port', String(dbPort), '--apply', ...args)
+  // `--apply` returns once the server answers, while the supervisor may still be at its own checks, which
+  // write to the fake database. A test that then puts counts there would have them written over.
+  const install = async (...args: string[]) => {
+    const run = await setup('--port', String(port), '--db-port', String(dbPort), '--apply', ...args)
+    const log = join(memory, 'memory.log')
+    for (let at = 0; run.code === 0 && at < 600 && !(existsSync(log) && readFileSync(log, 'utf8').includes(' ready on ')); at++) await new Promise((done) => setTimeout(done, 100))
+    return run
+  }
   cleanups.push(() => {
     for (const name of readdirSync(state).filter((name) => name === 'job' || name.startsWith('listen-'))) {
       try {
