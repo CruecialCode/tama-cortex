@@ -1,16 +1,19 @@
 import { PanelLeftOpen } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { Board } from '@vercel/board'
+import { isCortex, isTelemetryLabel } from '@vercel/board/cortex'
 import { Activity } from './activity.tsx'
 import * as board from './board.ts'
 import { Channel } from './channel.tsx'
+import { CortexContext, slugsOf, useCorpus } from './cortex.ts'
+import { CortexScreen, ModelBar } from './cortex-views.tsx'
 import { Toasts } from './feed.tsx'
 import { NameGate } from './gate.tsx'
 import { Inbox } from './inbox.tsx'
 import { Jump, useJump } from './jump.tsx'
 import type { RowOptions } from './message.tsx'
 import { useMirrors } from './mirror.tsx'
-import { here, mountAt, navigate, oldLink, route, useLocation, useNow, type Page } from './nav.tsx'
+import { carryModel, CORTEX_VIEWS, here, mountAt, navigate, oldLink, route, useLocation, useNow, type Page } from './nav.tsx'
 import { notifyMentions } from './notify.ts'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
@@ -92,14 +95,22 @@ export function App({
     return () => removeEventListener('keydown', close)
   }, [where])
 
-  const current = route(where.path, PAGES)
+  // A Tama Cortex has views of its own. On any other board there's no cortex, and the page is as it was.
+  const isACortex = isCortex(Object.keys(state.channels))
+  const cortex = useCorpus(isACortex, !shared && state.me?.profile === null, now)
+  carryModel(isACortex)
+  const model = cortex ? where.params.get('model') : null
+
+  const routed = route(where.path, PAGES)
+  const current = routed.view === 'cortex' && !isACortex ? ({ view: 'missing' } as const) : routed
   // The tab says which board too, so two inspectors side by side tell apart.
   const named = boardWords(state.discovery).name
   useEffect(() => {
-    document.title = `${current.view === 'page' ? current.page.name : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${capital(current.section)} · Settings` : current.view === 'missing' ? 'Nothing here' : capital(current.view)} · ${named}`
-  }, [where.path, named])
+    document.title = `${current.view === 'page' ? current.page.name : current.view === 'cortex' ? CORTEX_VIEWS[current.name] : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${capital(current.section)} · Settings` : current.view === 'missing' ? 'Nothing here' : capital(current.view)} · ${named}`
+  }, [where.path, named, isACortex])
 
-  const known = useMemo(() => knownLabels(state), [state.messages])
+  // On a cortex, telemetry labels are badges, so they're no label to suggest.
+  const known = useMemo(() => new Map([...knownLabels(state)].filter(([key]) => !(isACortex && isTelemetryLabel(key)))), [state.messages, isACortex])
   const viewer = useMemo(() => (state.me ? board.viewerOf(state.me) : null), [state.me])
 
   if (naming) return <NameGate done={() => setNaming(false)} />
@@ -109,7 +120,7 @@ export function App({
   const platforms = Object.fromEntries((state.discovery?.sync ?? []).map((entry) => [entry.key, entry.platform]))
   const names = namesOf(state)
   const options: RowOptions = { me: state.me.actor, now, known, platforms, board: state, schemas: state.schemas, names, openThread: (id) => navigate(here({ thread: id })) }
-  const filter = where.filter
+  const filter = cortex && model ? { ...where.filter, model: { key: model, slugs: slugsOf(cortex.entries, model) } } : where.filter
   const setFilter = (next: Filter) => navigate(here({ filter: next }), true)
   const sources = (state.discovery?.sync ?? []).map((entry) => entry.key)
   const filters = { filter, setFilter, sources, known }
@@ -126,6 +137,7 @@ export function App({
     </button>
   )
   return (
+    <CortexContext.Provider value={cortex}>
     <div className={`shell${nav ? ' nav' : ''}`}>
       {nav && <div className="scrim" onClick={() => setNav(false)} />}
       {!sidebar.collapsed && (
@@ -147,6 +159,7 @@ export function App({
         </nav>
       )}
       <main className="main">
+        {model !== null && current.view !== 'settings' && <ModelBar model={model} />}
         {current.view === 'page' && <current.page.show key={current.page.path} lead={expand} />}
         {current.view === 'inbox' && (
           <Inbox
@@ -174,6 +187,7 @@ export function App({
           <Channel key={current.channel} channel={current.channel} state={state} options={options} known={known} lead={expand} filters={filters} />
         )}
         {current.view === 'tasks' && <Tasks state={state} now={now} lead={expand} where={where} known={known} />}
+        {current.view === 'cortex' && <CortexScreen name={current.name} state={state} lead={expand} where={where} known={known} />}
         {current.view === 'settings' && <Settings state={state} viewer={viewer} now={now} lead={expand} where={where} section={current.section} open={current.open} />}
         {current.view === 'missing' && (
           <>
@@ -191,5 +205,6 @@ export function App({
       <Jump channels={Object.keys(state.channels)} pages={PAGES} open={jumping} onOpenChange={setJumping} />
       <Toasts />
     </div>
+    </CortexContext.Provider>
   )
 }

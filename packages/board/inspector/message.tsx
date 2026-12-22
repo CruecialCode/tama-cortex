@@ -4,9 +4,12 @@ import Markdown from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import type { Attachment, MessageView, SchemaView } from '@vercel/board'
+import { isTelemetryLabel, telemetryOf } from '@vercel/board/cortex'
 import { BlockCard } from './blocks.tsx'
 import * as board from './board.ts'
 import { setEditing, toast, useEditing } from './chrome.ts'
+import { Badges, PostFacts } from './cortex-post.tsx'
+import { useCortex } from './cortex.ts'
 import { displayEmoji } from './emoji.ts'
 import { LOGOS } from './logos.ts'
 import { Ago } from './nav.tsx'
@@ -344,8 +347,16 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
   const toggle = (emoji: string) => void board.react(m.id, emoji, reacted(emoji))
   const replies = m.re === null ? options.summary?.(m) : undefined
   const thread = m.re ?? m.id
+  // On a cortex, a post says who wrote it and what it is, in badges: each on its own row, never run on
+  // from the one above, whose kind it needn't share. Its telemetry labels are never shown as labels.
+  const cortex = useCortex()
+  const telemetry = cortex ? telemetryOf(m.labels) : null
+  const run = continued && !cortex
+  const superseded = cortex?.knowledge.get(m.id)?.standing === 'superseded'
   // A task's state is its `board.task` label too, which its line already says.
-  const labels = Object.entries(m.labels).filter(([key]) => !(key.startsWith('board.') && m.task))
+  const labels = Object.entries(m.labels).filter(([key]) => !(key.startsWith('board.') && m.task) && !(cortex && isTelemetryLabel(key)))
+  // The name beside the badges, only when the agent badge doesn't already say it.
+  const unsaid = !telemetry || (telemetry.harness !== 'human' && m.by.profile !== telemetry.agent)
 
   const items = (
     <>
@@ -376,12 +387,13 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
       <div
         ref={row}
         id={`m${m.id}`}
-        className={`message${continued ? ' continued' : ''}${active ? ' active' : ''}`}
+        className={`message${run ? ' continued' : ''}${active ? ' active' : ''}${superseded ? ' superseded' : ''}`}
+        data-kind={telemetry?.kind}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
         <div className="gutter">
-          {continued ? (
+          {run ? (
             <span className="gutter-time" {...nativeMenu}>
               {new Date(m.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '')}
             </span>
@@ -393,11 +405,15 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
           )}
         </div>
         <div className="body">
-          {!continued && (
+          {!run && (
             <div className="meta-line">
-              <span className="author" {...nativeMenu}>
-                {name}
-              </span>
+              {unsaid && (
+                <span className="author" {...nativeMenu}>
+                  {name}
+                </span>
+              )}
+              {telemetry && !m.deleted && <Badges telemetry={telemetry} title={name} />}
+              {cortex && !telemetry && !m.deleted && <span className="untagged">untagged</span>}
               {options.context?.(m)}
               <Ago iso={m.createdAt} />
               {m.noSync && <span className="badge">Board only</span>}
@@ -421,6 +437,7 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
               <Links items={m.links} />
             </>
           )}
+          {telemetry && !m.deleted && <PostFacts id={m.id} telemetry={telemetry} channel={m.channel} />}
           {options.board && isTask(m) && !m.deleted && <TaskLine root={m} state={options.board} />}
           {(labels.length > 0 || Object.keys(m.reactions).length > 0) && (
             <div className="chips">

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MessageView } from '@vercel/board'
 import * as board from './board.ts'
 import { Composer } from './composer.tsx'
+import { threadsBy, useCortex } from './cortex.ts'
 import { describe } from './filters.tsx'
 import { Pendings } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
@@ -58,7 +59,12 @@ export function Tasks(props: { state: State; now: number; lead: ReactNode; where
     }
   }, [key])
   const end = listed?.key === key && listed.more ? listed.last : undefined
-  const rows = useMemo(() => tasks(state, filter, props.now, end), [state.messages, state.ops, state.actors, key, props.now, end])
+  const listedRows = useMemo(() => tasks(state, filter, props.now, end), [state.messages, state.ops, state.actors, key, props.now, end])
+  // On a cortex filtered to a model, the tasks it wrote in.
+  const cortex = useCortex()
+  const model = where.params.get('model')
+  const written = useMemo(() => (cortex && model ? threadsBy(cortex.entries, model) : null), [cortex?.entries, model])
+  const rows = written ? listedRows.filter((row) => written.has(row.id)) : listedRows
 
   // A task can wait for one this list doesn't hold (a completed one, say): its thread says its state.
   const missing = [...new Set(rows.flatMap((row) => row.task.needs))].filter((id) => !state.messages[id]).slice(0, 30)

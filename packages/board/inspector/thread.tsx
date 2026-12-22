@@ -376,6 +376,7 @@ export function ThreadPane(props: {
         <Composer
           scope={`thread:${id}`}
           role="thread"
+          cortex={{ about: id, ...(t.root.channel.startsWith('work/') ? { workstream: t.root.channel.slice(5) } : {}) }}
           placeholder="Reply to thread…"
           known={props.known}
           people={mentionables(state)}

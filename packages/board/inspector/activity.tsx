@@ -53,6 +53,7 @@ export function Activity(props: { state: State; options: RowOptions; known: Know
       <Composer
         scope="activity"
         role="main"
+        cortex={{ auto: true }}
         placeholder="Start a thread…"
         known={known}
         people={mentionables(state)}

@@ -2,7 +2,9 @@ import { TriggerMenu, TriggerMenuContent, TriggerMenuInput, TriggerMenuItem, Tri
 import { Clock, CloudOff, FileText, ListTodo, Paperclip, Tag, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScheduleTiming } from '@vercel/board'
+import { isFlagKind, KINDS, SENTIMENTS, STATUSES } from '@vercel/board/cortex'
 import { toast } from './chrome.ts'
+import { personLabels, placeFor, unsaid, useCortex, type Said } from './cortex.ts'
 import { withPicked } from './mentions.ts'
 import { Avatar } from './message.tsx'
 import { mentionRank, profilesOf, type Mentionable, type State } from './store.ts'
@@ -83,6 +85,8 @@ export function Composer(props: {
   onEditLast?: () => void
   /** Hears each change that leaves something written, where the board is told its writer is typing. */
   onTyping?: () => void
+  /** On a cortex: the thread a reply is in, the workstream a post starts in, and `auto` where its kind picks its channel. */
+  cortex?: { about?: string; workstream?: string; auto?: boolean }
 }) {
   const [text, setText] = useState(() => readDraft(props.scope))
   const [channel, setChannel] = useState(props.channel ?? '')
@@ -99,6 +103,12 @@ export function Composer(props: {
   const [labels, setLabels] = useState<Record<string, string>>({})
   const [labelsOpen, setLabelsOpen] = useState(false)
   const [files, setFiles] = useState<File[]>([])
+  // On a cortex, a post of your own says it's yours and what kind it is.
+  const person = useCortex()?.asYourself ?? false
+  const workstream = props.cortex?.workstream ?? ''
+  const [said, setSaid] = useState<Said>(() => unsaid(workstream))
+  useEffect(() => setSaid(unsaid(workstream)), [props.scope, workstream])
+  const auto = person && props.cortex?.auto === true && !asTask
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   // Who an `@` lists, as the list takes them: found by handle and by name, and written as `@handle`.
@@ -152,17 +162,26 @@ export function Composer(props: {
   }
 
   const target = channel.trim().replace(/^#/, '')
-  const canSend = (text.trim().length > 0 || files.length > 0) && (!props.channels || target.length > 0)
+  const canSend = (text.trim().length > 0 || files.length > 0) && (!props.channels || target.length > 0 || auto)
 
   const send = () => {
     if (!text.trim() && files.length === 0) return
-    if (props.channels && !target) return toast('Pick a channel to post in')
+    if (props.channels && !target && !auto) return toast('Pick a channel to post in')
     const me = tasking?.state.me
+    let own = labels
+    if (person)
+      try {
+        own = { ...labels, ...personLabels(said, props.cortex?.about) }
+      } catch (error) {
+        // What a cortex won't take stays in the box, with what it lacks.
+        const [issue] = (error as { issues?: { path: unknown[]; message: string }[] }).issues ?? []
+        return toast(issue?.path[0] === 'target_agent' ? `Say which agent the ${said.kind} is about` : (issue?.message ?? String(error)))
+      }
     props.onSend({
       text: withPicked(text.trim(), picked.current),
       noSync,
-      channel: target,
-      labels,
+      channel: target || (auto ? placeFor(said) : ''),
+      labels: own,
       files,
       ...(asTask && me ? { task: { needs: taskIds(needs), for: assignee.trim() ? actorFor(me.principal, assignee) : null } } : {}),
       ...(later && !asTask ? { later } : {}),
@@ -171,6 +190,7 @@ export function Composer(props: {
     picked.current = {}
     change('')
     setLabels({})
+    setSaid(unsaid(workstream))
     setFiles([])
     setNeeds('')
     setAssignee('')
@@ -249,7 +269,7 @@ export function Composer(props: {
             value={channel}
             onChange={setChannel}
             items={props.channels}
-            placeholder="channel"
+            placeholder={auto ? 'channel, or by kind' : 'channel'}
             label={(item) => (
               <>
                 <span className="faint">#</span>
@@ -259,6 +279,7 @@ export function Composer(props: {
             onEnter={() => area.current?.focus()}
           />
         )}
+        {person && <SaidFields said={said} onChange={setSaid} reply={props.cortex?.about !== undefined} />}
         {asTask && (detail || needs.trim() !== '' || assignee.trim() !== '') && (
           <div className="composer-task">
             <label className="suggest grow" title="The tasks this one waits for, by their IDs">
@@ -305,7 +326,7 @@ export function Composer(props: {
             rows={2}
             maxLength={10_000}
             value={text}
-            placeholder={props.placeholder}
+            placeholder={auto && !target ? `Post to #${placeFor(said)}…` : props.placeholder}
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
             onPaste={(event) => {
@@ -446,6 +467,55 @@ export function Composer(props: {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** What a post of yours says about itself on a cortex: its kind beside the text, and what goes with that kind. */
+function SaidFields({ said, onChange, reply }: { said: Said; onChange: (said: Said) => void; reply: boolean }) {
+  const put = <Key extends keyof Said>(key: Key, value: Said[Key]) => onChange({ ...said, [key]: value })
+  return (
+    <div className="composer-said">
+      <span className="faint">As josh</span>
+      <label>
+        <span>Kind</span>
+        <select value={said.kind} onChange={(event) => put('kind', event.target.value as Said['kind'])}>
+          {KINDS.map((kind) => (
+            <option key={kind}>{kind}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>Sentiment</span>
+        <select value={said.sentiment} onChange={(event) => put('sentiment', event.target.value as Said['sentiment'])}>
+          <option value="">sentiment</option>
+          {SENTIMENTS.map((sentiment) => (
+            <option key={sentiment}>{sentiment}</option>
+          ))}
+        </select>
+      </label>
+      {said.kind === 'scoreboard' && (
+        <label>
+          <span>Status</span>
+          <select value={said.status} onChange={(event) => put('status', event.target.value as Said['status'])}>
+            <option value="">status</option>
+            {STATUSES.map((status) => (
+              <option key={status}>{status}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {/* In a thread, a flag is about the post it's under. On its own, it names someone. */}
+      {isFlagKind(said.kind) && !reply && (
+        <label>
+          <span>About</span>
+          <input value={said.target} onChange={(event) => put('target', event.target.value)} placeholder="agent" spellCheck={false} />
+        </label>
+      )}
+      <label>
+        <span>Workstream</span>
+        <input value={said.workstream} onChange={(event) => put('workstream', event.target.value)} placeholder="workstream" spellCheck={false} />
+      </label>
     </div>
   )
 }

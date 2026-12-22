@@ -1,4 +1,5 @@
 import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, ManagedSyncView, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage, TypingView } from '@vercel/board'
+import { modelKey, telemetryOf } from '@vercel/board/cortex'
 import { findBlocks } from '@vercel/board/schemas'
 import { canonicalEmoji } from './emoji.ts'
 import { mentionsMe, typable } from './mentions.ts'
@@ -581,9 +582,15 @@ export function recent(state: State, limit = 200, keep: (m: MessageView) => bool
 }
 
 /** A view's filters, as the board's API takes them: `label` is `key`, `key=value`, or `key=a|b`. */
-export type Filter = { from?: string; label: string[]; text?: string }
+export type Filter = {
+  from?: string
+  label: string[]
+  text?: string
+  /** On a Tama Cortex, one model's posts: its `modelKey`, and every way it's been spelled. */
+  model?: { key: string; slugs: string[] }
+}
 
-export const filtering = (filter: Filter) => !!(filter.from || filter.text || filter.label.length)
+export const filtering = (filter: Filter) => !!(filter.from || filter.text || filter.label.length || filter.model)
 
 function hasLabel(labels: Record<string, string>, filter: string): boolean {
   const at = filter.indexOf('=')
@@ -596,6 +603,11 @@ function hasLabel(labels: Record<string, string>, filter: string): boolean {
 export function matches(state: State, message: MessageView, filter: Filter): boolean {
   if (filter.from && (message.from ?? 'board') !== filter.from) return false
   if (filter.text && !message.text.toLowerCase().includes(filter.text.toLowerCase())) return false
+  // Its own words for itself, never its thread's root's: a reply is by whoever wrote it.
+  if (filter.model) {
+    const wrote = telemetryOf(message.labels)?.model
+    if (wrote === undefined || modelKey(wrote) !== filter.model.key) return false
+  }
   const root = message.re === null ? undefined : state.messages[message.re]
   return filter.label.every((label) => hasLabel(message.labels, label) || (root !== undefined && hasLabel(root.labels, label)))
 }

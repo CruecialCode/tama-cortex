@@ -24,6 +24,7 @@ import {
   type TypingView,
 } from '@vercel/board'
 import { compileAccess } from '@vercel/board/access'
+import { readEntries, telemetryLabel } from '@vercel/board/cortex'
 import { toast } from './chrome.ts'
 import { listing } from './listing.ts'
 import * as store from './store.ts'
@@ -332,6 +333,9 @@ export async function loadOlder(channel: string): Promise<boolean> {
   }
 }
 
+/** Every message on a Tama Cortex, which its views are worked out from: the feed keeps it from there. */
+export const readCorpus = () => readEntries(team)
+
 export const loadThread = (id: string) =>
   once(`thread:${id}`, async () => {
     const { message: root, replies } = await readThread(id)
@@ -354,7 +358,9 @@ const unsupported = new Set<string>()
  * and the filter then shows what matches among what's loaded.
  */
 export const loadFiltered = (channel: string | undefined, filter: store.Filter) => {
-  const kind = `${channel ? 'channel' : 'board'}:${filter.from ? 'from' : ''}:${filter.text ? 'text' : ''}:${filter.label.length > 0 ? 'label' : ''}`
+  // A model is a label of its posts, under every way it's spelled.
+  const labels = [...filter.label, ...(filter.model && filter.model.slugs.length > 0 ? [`${telemetryLabel('model')}=${filter.model.slugs.join('|')}`] : [])]
+  const kind = `${channel ? 'channel' : 'board'}:${filter.from ? 'from' : ''}:${filter.text ? 'text' : ''}:${labels.length > 0 ? 'label' : ''}`
   if (unsupported.has(kind)) return Promise.resolve()
   return once(`filtered:${channel ?? '*'}:${JSON.stringify(filter)}`, async () => {
     const page = await team
@@ -362,7 +368,7 @@ export const loadFiltered = (channel: string | undefined, filter: store.Filter) 
         ...(channel ? { channel } : {}),
         ...(filter.from ? { from: filter.from } : {}),
         ...(filter.text ? { text: filter.text } : {}),
-        ...(filter.label.length > 0 ? { label: filter.label } : {}),
+        ...(labels.length > 0 ? { label: labels } : {}),
         limit: FILTERED,
       })
       .catch((error: unknown) => {
