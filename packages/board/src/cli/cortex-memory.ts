@@ -155,10 +155,10 @@ async function sync(run: Run): Promise<void> {
   const state = await readState(home(), run.place)
 
   // Sending needs the memory, so it is asked before anything is read. A preview does without.
-  let there: Set<string> | null = null
+  let there: Map<string, number> | null = null
   let unasked: string | null = null
   try {
-    there = new Set((await memory.sessions()).map((one) => one.session_id))
+    there = new Map((await memory.sessions()).map((one) => [one.session_id, one.turn_count]))
   } catch (error) {
     if (send || !(error instanceof MemoryError)) throw error
     unasked = error.message
@@ -180,10 +180,12 @@ async function sync(run: Run): Promise<void> {
     // One log, however it was named: what was sent of it is what gets taken back.
     const key = logKey(await realpath(path).catch(() => path))
     const before = state.logs[key]
-    if (!named && info && before && before.size === info.size && before.mtime === info.mtimeMs && (before.session === null || (there?.has(before.session) ?? true) || state.isForgotten(before.session))) {
+    if (!named && info && before && before.size === info.size && before.mtime === info.mtimeMs && (before.session === null || there === null || (there.get(before.session) ?? -1) >= (before.turns ?? 0) || state.isForgotten(before.session))) {
       left.unchanged++
       continue
     }
+    /** The turns the memory holds of this session, once it has been sent. */
+    let holds: number | undefined
     const log = await readNamed(run, path, named)
     if (log === 'unreadable') left.unreadable++
     if (log === null || log === 'unreadable') continue
@@ -208,7 +210,9 @@ async function sync(run: Run): Promise<void> {
         add(redacted, log.redacted)
         if (send) {
           try {
-            line.new = await sendLog(memory, log)
+            const went = await sendLog(memory, log)
+            line.new = went.added
+            holds = went.held
             // Forgotten while it was being sent: what arrived after the delete is deleted too.
             if (await state.forgottenSince(log.id)) {
               await forget(memory, log.id)
@@ -228,7 +232,7 @@ async function sync(run: Run): Promise<void> {
     // The size and time from before the read: a log that grew while it was read is read again.
     if (saving) left.saving++
     if (send && info && !saving) {
-      state.logs[key] = { size: info.size, mtime: info.mtimeMs, session: log.private || log.turns.length === 0 ? null : log.id, dropped: log.dropped }
+      state.logs[key] = { size: info.size, mtime: info.mtimeMs, session: log.private || log.turns.length === 0 ? null : log.id, dropped: log.dropped, ...(holds === undefined ? {} : { turns: holds }) }
       // Now and then, so that a run stopped part way does little again.
       if (++sent % 25 === 1) await state.save()
     }

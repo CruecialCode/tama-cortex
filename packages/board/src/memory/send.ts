@@ -22,9 +22,9 @@ const messageOf = ({ id, role, text, at, tool }: Turn): Message => ({
   ...(tool ? { tool_call_id: id, is_error: tool.failed } : {}),
 })
 
-/** Sends a session's turns, and says how many of them the memory didn't have. */
-export async function sendLog(client: Client, log: Log): Promise<number> {
-  if (log.turns.length === 0) return 0
+/** Sends a session's turns, and says how many of them the memory didn't have, and how many it holds now. */
+export async function sendLog(client: Client, log: Log): Promise<{ added: number; held: number }> {
+  if (log.turns.length === 0) return { added: 0, held: 0 }
   const before = (await client.session(log.id))?.turn_count ?? 0
   const at = log.turns.findLast((turn) => turn.at !== undefined)?.at
   const metadata = { ...(log.harness ? { harness: log.harness } : {}), ...(log.model ? { model: log.model } : {}), ...(at ? { at } : {}) }
@@ -40,7 +40,8 @@ export async function sendLog(client: Client, log: Log): Promise<number> {
     size += turn.text.length
   }
   await flush(true)
-  return ((await client.session(log.id))?.turn_count ?? 0) - before
+  const held = (await client.session(log.id))?.turn_count ?? 0
+  return { added: held - before, held }
 }
 
 /** The copy of each post that lasts and hasn't been replaced. */

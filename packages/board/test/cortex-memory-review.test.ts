@@ -222,6 +222,19 @@ describe('forgetting', () => {
   })
 })
 
+describe('a memory that lost what it was sent', () => {
+  it('is sent it again, though the log has not changed', async () => {
+    const cortex = await cortexOn(memory)
+    const log = claudeLog('lost-1')
+    await write(join(cortex.claude, 'projects', '-tmp-made-up', 'lost.jsonl'), jsonl([log.josh('First.'), log.agent('Second.')]))
+    await cortex.run(['memory', 'sync', '--all', '--send'])
+    // As after restoring a backup taken before the second turn.
+    memory.bank().sessions.get('lost-1')!.turns.pop()
+    await cortex.run(['memory', 'sync', '--all', '--send'])
+    expect(memory.bank().sessions.get('lost-1')!.turns.map((turn) => turn.content)).toEqual(['First.', 'Second.'])
+  })
+})
+
 describe('the key', () => {
   it('is not given to whatever else holds the port', async () => {
     const seen: (string | undefined)[] = []

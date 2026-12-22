@@ -8,7 +8,8 @@ import { z } from 'zod'
 import { MemoryError } from './error.ts'
 import type { Place } from './types.ts'
 
-const Sent = z.object({ size: z.number(), mtime: z.number(), session: z.string().nullable(), dropped: z.number() })
+// `turns` is how many the session held after it was sent: fewer now means the memory lost some.
+const Sent = z.object({ size: z.number(), mtime: z.number(), session: z.string().nullable(), dropped: z.number(), turns: z.number().optional() })
 export type Sent = z.infer<typeof Sent>
 const Kept = z.object({ logs: z.record(z.string(), Sent).default({}), forgotten: z.array(z.string()).default([]) })
 type Kept = z.infer<typeof Kept>
