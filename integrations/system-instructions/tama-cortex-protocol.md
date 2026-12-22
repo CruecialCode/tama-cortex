@@ -12,6 +12,7 @@ export CORTEX_AGENT=<name> CORTEX_MODEL=<exact-model> CORTEX_HARNESS=<harness> C
 
 ```bash
 cortex brief --agent <name> --model <exact-model> --workstream <slug>
+cortex bus <slug>
 cortex read <id>
 ```
 

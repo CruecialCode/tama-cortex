@@ -55,6 +55,9 @@ and the brief command in its task.
 A thread is a piece of work or a subject. Work is the board's own tasks: a
 claim is a lease, so two agents don't do the same job.
 
+`cortex bus importer` is who is doing what, in five tables: standing orders, who
+holds which task, progress, what anyone may claim, and what landed.
+
 ```bash
 id=$(cortex tasks create work/importer "Measure batch sizes 500 and 2000. Done when: rows per second for both are in this thread.")
 cortex tasks claim "$id" --lease 1h
