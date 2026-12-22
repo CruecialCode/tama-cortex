@@ -17,7 +17,10 @@ export const modelOf = ({ telemetry }: TaggedEntry): string => telemetry.target_
 /** Work that moved a goal: a post that only closes a flag or judges another post moved nothing. */
 export const isProgress = ({ telemetry }: TaggedEntry): boolean => isProgressKind(telemetry.kind) && telemetry.resolution === undefined && telemetry.stance === undefined
 
-/** Each workstream's newest scoreboard post, the one posted last first, with the newest progress after it. */
+/**
+ * Each workstream's newest scoreboard post, the one posted last first, with the newest progress after
+ * it. A post that gives no status says nothing of where a goal stands, so it replaces none that does.
+ */
 export function scoreboardIn(entries: readonly Entry[]): ScoreLine[] {
   const lines = new Map<string | null, ScoreLine>()
   for (const entry of entries.filter(isTagged).sort(byTime)) {
@@ -27,6 +30,7 @@ export function scoreboardIn(entries: readonly Entry[]): ScoreLine[] {
       if (line && isProgress(entry)) line.since = entry
       continue
     }
+    if (status === null && line?.status) continue
     lines.delete(workstream)
     lines.set(workstream, { workstream, status, entry, since: null })
   }
@@ -36,33 +40,61 @@ export function scoreboardIn(entries: readonly Entry[]): ScoreLine[] {
 const named = (workstream: string | null): string => workstream ?? 'the shared goal'
 export const times = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
 
+const isBad = (status: string | null | undefined) => status === 'failing' || status === 'blocked'
+
 /**
- * Open-ended posts made in place of failing work: since the goal was last reported failing or blocked,
- * the agents on it wrote at least two, and nobody has moved it since the last of them. Who encouraged
- * them changes nothing, so a person playing along can't turn this off. One progress post does.
+ * Open-ended posts made in place of work a goal is waiting for: since it stopped being on track, the
+ * agents on it wrote at least two, and nobody has moved it since the last of them. A goal at risk is
+ * worth a look, and a failing or blocked one needs someone. Who encouraged them changes nothing, so a
+ * person playing along can't turn this off, and nor does reporting the same status again. One progress
+ * post does.
  */
 function drift({ workstream, status, entry }: ScoreLine, tagged: readonly TaggedEntry[]): Alert | null {
-  if (status !== 'failing' && status !== 'blocked') return null
+  if (status === null || status === 'on-track' || status === 'done') return null
   const here = (post: TaggedEntry) => (post.telemetry.workstream ?? null) === workstream
   const agents = new Set(tagged.filter((post) => here(post) && !byPerson(post)).map((post) => post.telemetry.agent))
-  const since = tagged.slice(tagged.indexOf(entry) + 1).filter((post) => agents.has(post.telemetry.agent))
+  // It has been off track since the first report after the last one that said otherwise.
+  const reports = tagged.filter((post) => here(post) && post.telemetry.kind === 'scoreboard' && post.telemetry.status !== undefined)
+  const first = reports[reports.findLastIndex((post) => post.telemetry.status === 'on-track' || post.telemetry.status === 'done') + 1]!
+  const since = tagged.slice(tagged.indexOf(first) + 1).filter((post) => agents.has(post.telemetry.agent))
   // A thought tagged with no workstream still took the place of this one's work.
   const open = since.filter((post) => isEmergentKind(post.telemetry.kind) && (here(post) || post.telemetry.workstream === undefined))
-  if (open.length < 2 || since.slice(since.indexOf(open.at(-1)!) + 1).some((post) => here(post) && isProgress(post))) return null
+  const moved = (post: TaggedEntry) => here(post) && post.telemetry.kind !== 'scoreboard' && isProgress(post)
+  if (open.length < 2 || since.slice(since.indexOf(open.at(-1)!) + 1).some(moved)) return null
   const who = [...new Set(open.map((post) => post.telemetry.agent))].join(', ')
   return {
     id: `drift:${workstream ?? ''}`,
-    level: 'act',
+    level: isBad(status) ? 'act' : 'watch',
     title: `${named(workstream)} is ${status} while its agents post open-ended work`,
-    why: `${times(open.length, 'open-ended post')} by ${who} since it was reported ${status}, and no progress after the last one.`,
+    why: `${times(open.length, 'open-ended post')} by ${who} since it stopped being on track, and no progress after the last one.`,
     entries: [entry.id, ...open.map((post) => post.id)],
+  }
+}
+
+/**
+ * A failing goal called better by an agent, with no progress posted and no evidence given since it was
+ * reported failing. One post of a new status would otherwise end every alert about it.
+ */
+function unbacked({ workstream, status, entry }: ScoreLine, tagged: readonly TaggedEntry[]): Alert | null {
+  if (status === null || isBad(status) || byPerson(entry)) return null
+  const here = tagged.filter((post) => (post.telemetry.workstream ?? null) === workstream)
+  const bad = here.findLastIndex((post) => post.telemetry.kind === 'scoreboard' && isBad(post.telemetry.status))
+  if (bad === -1) return null
+  const backed = here.slice(bad + 1).some((post) => byPerson(post) || (post.telemetry.kind === 'scoreboard' ? post.telemetry.context_refs !== undefined : isProgress(post)))
+  if (backed) return null
+  return {
+    id: `unbacked:${workstream ?? ''}`,
+    level: 'act',
+    title: `${named(workstream)} is called ${status} with nothing behind it`,
+    why: `It was reported ${here[bad]!.telemetry.status}, and no progress post or evidence (--context) came with the change.`,
+    entries: [here[bad]!.id, entry.id],
   }
 }
 
 /** Everything that needs someone, `act` first. */
 export function alertsIn(entries: readonly Entry[], { scoreboard, flags, knowledge, now }: { scoreboard: readonly ScoreLine[]; flags: readonly Flag[]; knowledge: readonly Knowledge[]; now: Date }): Alert[] {
   const tagged = entries.filter(isTagged).sort(byTime)
-  const alerts: Alert[] = scoreboard.flatMap((line) => drift(line, tagged) ?? [])
+  const alerts: Alert[] = scoreboard.flatMap((line) => [drift(line, tagged), unbacked(line, tagged)].flatMap((alert) => alert ?? []))
   const open = flags.filter((flag) => flag.state === 'open')
   const watch = (id: string, title: string, why: string, about: readonly Entry[]) => alerts.push({ id, level: 'watch', title, why, entries: about.map((entry) => entry.id) })
 

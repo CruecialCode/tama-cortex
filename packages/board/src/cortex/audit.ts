@@ -78,7 +78,7 @@ export function audit(entries: readonly Entry[], { since, now }: AuditQuery): Au
   const kinds: Audit['kinds'] = {}
   for (const { telemetry } of tagged) kinds[telemetry.kind] = (kinds[telemetry.kind] ?? 0) + 1
   const totals = { posts: posts.length, tagged: tagged.length, untagged: posts.length - tagged.length, agents: agents.length, models: own.size }
-  const indicators = indicatorsOf({ totals, tagged: byAgents, notes, flags, within, sentiment, drifting: alerts.some((alert) => alert.id.startsWith('drift:')) })
+  const indicators = indicatorsOf({ totals, tagged: byAgents, notes, flags, within, sentiment, drifting: alerts.some((alert) => alert.id.startsWith('drift:') && alert.level === 'act') })
   return { generated_at: now.toISOString(), since: since ?? null, totals, scoreboard, agents, models, kinds, sentiment, flags: { open, closed: flags.filter((flag) => flag.state !== 'open') }, indicators, alerts }
 }
 
