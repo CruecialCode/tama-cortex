@@ -422,8 +422,11 @@ Ingested logs can carry text someone else wrote.
 
 **A record about a person.** Now: it stays on this machine, in `~/.tama-cortex`
 (or `CORTEX_HOME`), behind a token, served on the loopback address unless told
-otherwise; `cortex` never follows `BOARD_URL`; ingestion redacts secrets and
-drops private notes. Not done: encryption, expiry, or erasure. Deleting a post
+otherwise; `cortex` never follows `BOARD_URL`; ingestion redacts what looks
+like a secret, an email, or a phone number, and drops a message that names a
+private vault path. Those are patterns: private words that fit none of them go
+through, and `cortex log` filters nothing. Not done: encryption, expiry, or
+erasure. Deleting a post
 hides it and leaves its text in the log on disk. Whatever a brief carries is sent
 to each model's provider when an agent reads it.
 
