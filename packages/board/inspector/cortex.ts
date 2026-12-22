@@ -134,6 +134,9 @@ export const threadsBy = (entries: readonly Entry[], key: string): Set<string> =
 
 // --- what you post ------------------------------------------------------------------------
 
+/** What the page calls a cortex, over where it is. */
+export const CORTEX_NAME = 'Tama Cortex'
+
 /** The name a person's posts go by on a cortex. */
 export const PERSON = 'josh'
 
@@ -147,7 +150,8 @@ export type Said = {
   target: string
 }
 
-export const unsaid = (workstream = ''): Said => ({ kind: 'josh-signal', sentiment: '', workstream, status: '', target: '' })
+/** A post of yours starts as a signal, which a brief keeps telling agents. A reply or a task doesn't: it's about the work in front of it. */
+export const unsaid = (workstream = '', kind: Kind = 'josh-signal'): Said => ({ kind, sentiment: '', workstream, status: '', target: '' })
 
 /**
  * The labels a post of yours carries: a person, with the harness and model that say so. `about` is the

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { audit, auditMarkdown } from '../src/cortex/audit.ts'
 import { brief, BRIEF_MAX, briefMarkdown } from '../src/cortex/brief.ts'
 import type { Entry } from '../src/cortex/entries.ts'
@@ -62,6 +62,17 @@ describe('audit', () => {
     expect(recent.flags.open.map((flag) => flag.entry.id)).toEqual(['complaint', 'drift'])
     expect(recent.scoreboard.map((line) => line.entry.id)).toEqual(['score'])
     expect(recent.indicators.find((one) => one.id === 'wins-and-struggles')!.reading).toBe('not-enough-data')
+  })
+
+  it("counts what Josh felt on the day it was where it's read, not in UTC", () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      // 9 in the evening on the 20th there, and already the 21st in UTC.
+      const evening = { ...entry('happy'), created_at: '2026-12-21T02:00:00.000Z' }
+      expect(audit([evening], { now: NOW }).sentiment.days.map((one) => one.day)).toEqual(['2026-12-20'])
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('has something to say of a cortex with nothing on it', () => {

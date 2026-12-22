@@ -110,8 +110,8 @@ export function CortexNav(props: {
           {cortex.audit.models
             .filter((one) => one.posts > 0)
             .map((one) => (
-              <button key={one.key} type="button" className="item model-pick" aria-pressed={model === one.key} title={model === one.key ? 'Show every model again' : `Filter the board to ${one.key}`} onClick={() => setModel(model === one.key ? null : one.key)}>
-                <span className="name">{one.key}</span>
+              <button key={one.key} type="button" className="item model-pick" aria-pressed={model === one.key} title={model === one.key ? 'Show every model again' : `Filter the board to ${one.model}`} onClick={() => setModel(model === one.key ? null : one.key)}>
+                <span className="name">{one.model}</span>
                 <span className="count">{one.posts}</span>
               </button>
             ))}

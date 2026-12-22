@@ -102,6 +102,7 @@ export type ModelRow = {
   /** False below `MIN_SAMPLE` posts: show the counts, draw no conclusion. */
   enough_data: boolean
 }
+/** `day` is a calendar day where it's read, `2026-12-21`: an evening's signal is that evening's, not the next day's in UTC. */
 export type SentimentDay = { day: string; counts: Record<Sentiment, number> }
 export type Reading = 'ok' | 'watch' | 'act' | 'not-enough-data'
 /** Two numbers that keep each other honest, and what they say together. */

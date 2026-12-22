@@ -5,7 +5,7 @@ import { isCortex, isTelemetryLabel } from '@vercel/board/cortex'
 import { Activity } from './activity.tsx'
 import * as board from './board.ts'
 import { Channel } from './channel.tsx'
-import { CortexContext, slugsOf, useCorpus } from './cortex.ts'
+import { CORTEX_NAME, CortexContext, slugsOf, useCorpus } from './cortex.ts'
 import { CortexScreen, ModelBar } from './cortex-views.tsx'
 import { Toasts } from './feed.tsx'
 import { NameGate } from './gate.tsx'
@@ -104,7 +104,7 @@ export function App({
   const routed = route(where.path, PAGES)
   const current = routed.view === 'cortex' && !isACortex ? ({ view: 'missing' } as const) : routed
   // The tab says which board too, so two inspectors side by side tell apart.
-  const named = boardWords(state.discovery).name
+  const named = isACortex ? CORTEX_NAME : boardWords(state.discovery).name
   useEffect(() => {
     document.title = `${current.view === 'page' ? current.page.name : current.view === 'cortex' ? CORTEX_VIEWS[current.name] : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${capital(current.section)} · Settings` : current.view === 'missing' ? 'Nothing here' : capital(current.view)} · ${named}`
   }, [where.path, named, isACortex])

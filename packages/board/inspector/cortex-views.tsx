@@ -269,8 +269,8 @@ function Models({ cortex, model }: ViewProps) {
             </th>
             {rows.map((row) => (
               <th key={row.key} scope="col">
-                <button type="button" title={model === row.key ? 'Show every model again' : `Filter the board to ${row.key}`} onClick={() => setModel(model === row.key ? null : row.key)}>
-                  {row.key}
+                <button type="button" title={model === row.key ? 'Show every model again' : `Filter the board to ${row.model}`} onClick={() => setModel(model === row.key ? null : row.key)}>
+                  {row.model}
                 </button>
                 {!row.enough_data && <span className="thin">Not enough data</span>}
               </th>
@@ -352,7 +352,7 @@ const UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 }
 export function sinceTime(since: string | null, now: number): string | undefined {
   if (!since) return undefined
   const ago = /^(\d+)([mhd])$/.exec(since)
-  const time = ago ? new Date(now - Number(ago[1]) * UNITS[ago[2] as keyof typeof UNITS]) : new Date(since)
+  const time = ago ? new Date(now - Number(ago[1]) * UNITS[ago[2] as keyof typeof UNITS]) : new Date(/^\d{4}-\d{2}-\d{2}/.test(since) ? since : NaN)
   return Number.isNaN(time.getTime()) ? undefined : time.toISOString()
 }
 

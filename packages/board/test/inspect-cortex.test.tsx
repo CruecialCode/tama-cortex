@@ -134,7 +134,8 @@ describe('the scoreboard view', () => {
 describe('the model map', () => {
   it('draws no conclusion about a model with too few posts: its counts, and that there is not enough', () => {
     const shown = words(view('models', 'model=fable-5-2'))
-    expect(shown).toContain('fable-5-2 Not enough data')
+    // As it was written, whatever key it's grouped by.
+    expect(shown).toContain('fable-5.2 Not enough data')
     // Its complaint is counted and linked, and its words are left out.
     expect(shown).toContain('1 flag, 1 open #complaint')
     expect(shown).not.toContain('The batch size was decided')
@@ -184,6 +185,12 @@ describe('posting as yourself', () => {
     expect(profile).toContain('Post as yourself to write here')
   })
 
+  it('starts a post as a signal, and a reply as an update, which no brief repeats to every agent', async () => {
+    const { Composer } = await import('../inspector/composer.tsx')
+    const kind = (about?: string) => /<option selected="">([a-z-]+)<\/option>/.exec(on(page(), <Composer scope="s" role="thread" placeholder="" known={new Map()} people={[]} cortex={about ? { about } : {}} onSend={() => {}} />))?.[1]
+    expect([kind(), kind('12')]).toEqual(['josh-signal', 'update'])
+  })
+
   it('says it is a person, by name, and takes a flag only about something', () => {
     const labels = cortex.personLabels({ ...cortex.unsaid('importer'), sentiment: 'frustrated' })
     expect(telemetryOf(labels)).toEqual({ agent: 'josh', model: 'human', harness: 'human', kind: 'josh-signal', josh_sentiment: 'frustrated', workstream: 'importer' })
@@ -225,6 +232,7 @@ describe("a cortex's sidebar", () => {
     // What isn't the cortex's own is still listed, where channels are made.
     expect(shown).toContain('Channels # dev')
     expect(shown).toContain('Inbox Activity Tasks')
+    expect(shown).toMatch(/^Tama Cortex /)
     // Its own are in its groups, and not listed a second time by their paths.
     expect(shown).not.toContain('agent # christof')
   })

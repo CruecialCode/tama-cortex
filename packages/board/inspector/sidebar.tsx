@@ -5,7 +5,7 @@ import { CHANNELS } from '@vercel/board/cortex'
 import * as board from './board.ts'
 import { toast } from './chrome.ts'
 import { CortexNav } from './cortex-nav.tsx'
-import { threadsBy, useCortex } from './cortex.ts'
+import { CORTEX_NAME, threadsBy, useCortex } from './cortex.ts'
 import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
@@ -55,7 +55,8 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
   /** What a thread is called in a list: its first line, as it reads, or the file it brought. */
   const called = (text: string, files: readonly { name: string }[] | undefined) => unmarked(firstLine(withNames(text, names))) || files?.[0]?.name || 'Untitled'
   const tasks = openTasks(state)
-  const where = boardWords(state.discovery)
+  const words = boardWords(state.discovery)
+  const where = onCortex ? { name: CORTEX_NAME, at: words.name } : words
   const [adding, setAdding] = useState(false)
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(`Copied ${text}`))
   /** A channel's row: by the last part of its path, or by `label`, with its latest threads unless it's a fixed log. */

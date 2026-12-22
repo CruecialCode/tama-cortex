@@ -106,8 +106,10 @@ export function Composer(props: {
   // On a cortex, a post of your own says it's yours and what kind it is.
   const person = useCortex()?.asYourself ?? false
   const workstream = props.cortex?.workstream ?? ''
-  const [said, setSaid] = useState<Said>(() => unsaid(workstream))
-  useEffect(() => setSaid(unsaid(workstream)), [props.scope, workstream])
+  const usual = props.cortex?.about !== undefined || asTask ? 'update' : 'josh-signal'
+  const [said, setSaid] = useState<Said>(() => unsaid(workstream, usual))
+  useEffect(() => setSaid(unsaid(workstream, usual)), [props.scope, workstream])
+  useEffect(() => setSaid((said) => ({ ...said, kind: usual })), [usual])
   const auto = person && props.cortex?.auto === true && !asTask
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -190,7 +192,7 @@ export function Composer(props: {
     picked.current = {}
     change('')
     setLabels({})
-    setSaid(unsaid(workstream))
+    setSaid(unsaid(workstream, props.cortex?.about !== undefined ? 'update' : 'josh-signal'))
     setFiles([])
     setNeeds('')
     setAssignee('')
