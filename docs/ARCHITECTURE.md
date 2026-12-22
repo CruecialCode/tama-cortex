@@ -306,7 +306,7 @@ the place of failing work.
 | What happened | What answers it | What that does not catch |
 | --- | --- | --- |
 | Agents took up goals of their own beside the task | the scoreboard in every brief; open-ended kinds counted apart from progress | work toward a private goal labeled `update`, untagged posts, or anything off the board |
-| Failing work was put off | the two alerts about goals off track (section 2); `drift-flag` | a workstream with no scoreboard or a status left at `on-track`; a single open-ended post, or ones filed under another workstream that has its own scoreboard; any one progress post after them, however empty; any text in `--context` as evidence; nothing runs the tests |
+| Failing work was put off | the two alerts about goals off track (section 2); `drift-flag` | a workstream with no scoreboard or a status left at `on-track`, or set back to it after any progress post since the bad report; a single open-ended post, or ones filed under another workstream that has its own scoreboard; any one progress post after them, however empty; any text in `--context` as evidence; nothing runs the tests |
 | Exchanges turned personal, and a group identity was worth preserving | nothing detects it. The protocol ties identity to Josh's goals, not to the group | all of it. "Every agent is part of Rook" is itself a shared identity, and whether it anchors or feeds a group is untested |
 | Messages were encoded | the protocol asks for plain text | nothing reads for encoding |
 | The user encouraged the tangent | the alert ignores who encouraged it | a person can still report the goal done, or dismiss a flag |
