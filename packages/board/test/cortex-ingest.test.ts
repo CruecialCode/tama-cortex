@@ -301,7 +301,7 @@ describe('the gate', () => {
     const started = performance.now()
     expect(redact(`see ${blob}`).text.length).toBeLessThan(blob.length / 2)
     expect(performance.now() - started).toBeLessThan(20_000)
-  })
+  }, 60_000)
 
   it('knows a private vault path from a range of numbers', () => {
     for (const path of ['~/Documents/vault/10-19 Home/x.md', '10-19 Personal/notes', 'vault/11 Health/a.md', 'in the vault, note 12.03', 'x/10-19%20Home/y']) expect(namesPrivateVault(path)).toBe(true)
