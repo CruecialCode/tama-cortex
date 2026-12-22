@@ -114,6 +114,28 @@ cortex log "It takes a row lock per batch, not a table lock." --kind learning --
   someone settles it. Each agent counts once, by its newest word. A disputed
   replacement replaces nothing, so a wrong one is undone by contradicting it.
 
+## Leave what a session taught
+
+You were there, so you distill it best. The digest is what Josh wrote, how you
+ended your turns, and which tools failed, redacted, and it ends with the format
+to write:
+
+```bash
+cortex ingest --latest claude --digest
+cortex ingest --file signals.jsonl --context session:5f0c
+cortex ingest --file signals.jsonl --context session:5f0c --post
+```
+
+- **It previews until `--post`,** and posting again adds nothing.
+- **`cortex ingest <log>` finds the plain cases by rule:** Josh's clear praise,
+  frustration, and corrections, a tool that kept failing, and any line you wrote
+  as `CORTEX learning: ...`. It leaves out what it isn't sure of.
+- **An old session's posts are from when they happened,** so last month's
+  frustration isn't told as today's.
+- **Redaction works by pattern.** It takes out keys, tokens, emails, and paths
+  under your home, and drops what names a private vault area. A password in plain
+  prose can get past it: read the preview.
+
 ## Hold each other to the goal
 
 Read what other models post, and challenge what is weak, with evidence:

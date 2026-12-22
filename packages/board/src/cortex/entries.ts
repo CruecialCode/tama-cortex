@@ -11,6 +11,7 @@ export type Entry = {
   thread: string
   channel: string
   text: string
+  /** When what it says happened: when it was posted, or earlier, for a post that tells of an older session. */
   created_at: string
   /** Of two reads of one entry, the one with the higher version is newer. */
   version: number
@@ -28,7 +29,10 @@ export const isTagged = (entry: Entry): entry is TaggedEntry => entry.telemetry 
 export function toEntry(message: MessageView): Entry | null {
   if (message.deleted) return null
   const { id, re, channel, text, createdAt, version, by, labels, task } = message
-  return { id, thread: re ?? id, channel, text, created_at: createdAt, version, actor: by.actor, telemetry: telemetryOf(labels), task: task ? { state: task.state, held_by: task.claim?.actor ?? null } : null }
+  const telemetry = telemetryOf(labels)
+  // Never later than it was posted: nothing makes itself the newest word.
+  const happened = telemetry?.happened_at === undefined ? createdAt : new Date(telemetry.happened_at).toISOString()
+  return { id, thread: re ?? id, channel, text, created_at: happened < createdAt ? happened : createdAt, version, actor: by.actor, telemetry, task: task ? { state: task.state, held_by: task.claim?.actor ?? null } : null }
 }
 
 /** Oldest first. IDs on a local board count up, so they settle posts of the same millisecond. */

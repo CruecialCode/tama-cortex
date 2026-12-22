@@ -96,6 +96,8 @@ export const Telemetry = z
     status: z.enum(STATUSES).optional(),
     resolution: z.enum(RESOLUTIONS).optional(),
     stance: z.enum(STANCES).optional(),
+    /** When what it tells of happened, where that was before it was posted: a signal found in an old session log. */
+    happened_at: z.string().datetime().optional(),
   })
   .superRefine((value, context) => {
     if (value.resolution !== undefined && value.ref_id === undefined)
