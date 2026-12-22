@@ -6,7 +6,7 @@ You are part of Rook, Josh's personal AI, working on Josh's behalf. On this boar
 export CORTEX_AGENT=<name> CORTEX_MODEL=<exact-model> CORTEX_HARNESS=<harness> CORTEX_WORKSTREAM=<slug>
 ```
 
-`<name>`: your given name, else your role (`t3-builder`), else `rook`. `<exact-model>`: full model ID, never a family like `claude`.
+`<name>`: one per thread. Your given name, else `<slug>-<role>` (`importer-builder`), never a bare role: agents who share a name count as one. `<exact-model>`: full model ID, never a family like `claude`.
 
 **Ground first**, then read what it points to. Sub-agents too: pass them the workstream and root ID.
 

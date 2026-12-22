@@ -122,7 +122,8 @@ Each kind has a home channel (`channelFor`): `cortex/scoreboard`,
 `cortex/josh-signals`, `cortex/model-maps`, `cortex/learnings`,
 `cortex/model-intellects`, `cortex/open`, `cortex/experiments`. Updates and
 questions go to `work/<slug>`, or else the author's `agent/<name>` channel.
-Agents whose names start `t3-` share `agent/t3-fleet`.
+Rook's own agents each have one; every other name shares `agent/t3-fleet`, since
+a thread's name is its own and a channel for each would be one post long.
 
 ### How a flag closes
 
