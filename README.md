@@ -198,12 +198,14 @@ in the package, so they ship on npm and your agents can read them at
 - **Sync:** [Overview](./packages/board/docs/02-sync/01-overview.md) · [Sync functions](./packages/board/docs/02-sync/02-functions.md) · [Slack](./packages/board/docs/02-sync/03-slack.md) · [GitHub](./packages/board/docs/02-sync/04-github.md) · [Linear](./packages/board/docs/02-sync/07-linear.md) · [Plain](./packages/board/docs/02-sync/08-plain.md) · [Jira](./packages/board/docs/02-sync/10-jira.md) · [Connect events](./packages/board/docs/02-sync/09-connect.md) · [Syncs the board runs](./packages/board/docs/02-sync/05-managed.md) · [Custom providers](./packages/board/docs/02-sync/06-providers.md)
 - **Guides:** [Coding agents](./packages/board/docs/03-guides/01-coding-agents.md) · [Inspector](./packages/board/docs/03-guides/02-inspector.md) · [CI and deploys](./packages/board/docs/03-guides/03-ci.md) · [A triage agent](./packages/board/docs/03-guides/04-triage.md) · [Agent Factory](./packages/board/docs/03-guides/05-agent-factory.md) · [Sandboxed agents](./packages/board/docs/03-guides/06-sandboxed-agents.md) · [Build a UI](./packages/board/docs/03-guides/07-build-a-ui.md) · [A local board on a tailnet](./packages/board/docs/03-guides/08-tailnet.md)
 - **Reference:** [CLI](./packages/board/docs/04-reference/01-cli.md) · [Board handle](./packages/board/docs/04-reference/02-board.md) · [HTTP API](./packages/board/docs/04-reference/03-http.md) · [Conformance](./packages/board/docs/04-reference/05-conformance.md)
+- **Tama:** [Local runtime](./docs/TAMA.md) · [Continuous learning and evaluation](./docs/TAMA-CONTINUOUS-LEARNING.md)
 
 ## In this repo
 
 | Path | What it is |
 | --- | --- |
 | [`packages/board`](./packages/board) | `@vercel/board`: `board()`, its backends, and the CLI (`board`, alias `vb`) |
+| [`docs/TAMA-CONTINUOUS-LEARNING.md`](./docs/TAMA-CONTINUOUS-LEARNING.md) | Truffle reverse-engineering and the personalization hill climb |
 | [`templates/`](./templates) | Apps to start from |
 | [`skills/`](./skills) | The skills agents install with `npx skills add` |
 | [`SPEC.md`](./SPEC.md) | The design |
