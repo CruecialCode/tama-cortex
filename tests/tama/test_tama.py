@@ -76,4 +76,11 @@ class TamaTest(unittest.TestCase):
         packet = "\n".join(message["content"] for message in client.calls[0] if message["role"] == "system")
         self.assertNotIn("Private first turn", packet)
 
+    def test_default_session_carries_raw_turns(self):
+        tama.ask("The shared marker is local-only.", client=FakeClient("first"))
+        client = FakeClient("second")
+        tama.ask("Continue this conversation.", client=client)
+        packet = "\n".join(message["content"] for message in client.calls[0] if message["role"] == "system")
+        self.assertIn("The shared marker is local-only.", packet)
+
 if __name__ == "__main__": unittest.main()
